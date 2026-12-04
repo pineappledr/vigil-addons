@@ -667,6 +667,10 @@ The `.content` file is bind-mounted directly into the container. SnapRAID writes
 
 **Fix:** Mount the parent **directory** instead of the file. See the [Docker Volume Mounts](#%EF%B8%8F-critical-docker-volume-mounts-for-content-files) section above.
 
+### Sync fails with "You cannot modify files during a sync"
+
+Something wrote to the array while sync was reading it, typically a media manager (Sonarr, Radarr) importing an episode and writing its `.nfo`/`.xml`/artwork. snapraid still saves the sync for every other file and exits 1 with only `file errors`. The agent waits 5 minutes and runs sync once more, holding the engine lock (Abort works during the wait). It does not retry if there were `io errors` or `data errors`, or if the file errors came without that warning (for example a file it cannot open). This matches the output of snapraid 12.x; with 13+ (different wording) the retry does not fire. If the second run also fails, the job is reported as failed as before: move the maintenance schedule away from your import times, or exclude the metadata files in `snapraid.conf`.
+
 ### Hub cannot connect to Vigil Server
 
 The Hub retries registration with exponential backoff (2s to 60s). Check:

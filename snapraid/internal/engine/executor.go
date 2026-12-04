@@ -239,7 +239,11 @@ func (e *Engine) runCommandStreaming(ctx context.Context, onLine lineFunc, args 
 		return nil, ErrEngineLocked
 	}
 	defer e.mu.Unlock()
+	return e.streamLocked(ctx, onLine, args...)
+}
 
+// streamLocked is runCommandStreaming for a caller that already holds e.mu.
+func (e *Engine) streamLocked(ctx context.Context, onLine lineFunc, args ...string) (*commandResult, error) {
 	cmdCtx, cancel := context.WithCancel(ctx)
 
 	// Apply operation-specific timeouts to prevent deadlocking the scheduler.

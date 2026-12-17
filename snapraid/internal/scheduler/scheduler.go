@@ -4,8 +4,6 @@ import (
 	"context"
 	"database/sql"
 	"log/slog"
-	"sync"
-
 	"time"
 
 	"github.com/pineappledr/vigil-addons/snapraid/internal/config"
@@ -23,10 +21,14 @@ type Scheduler struct {
 	tracker JobTracker
 	logger  *slog.Logger
 
-	// jobMu serializes scheduled job execution so only one pipeline runs at a time,
-	// even if cron fires overlap. The engine mutex guards the binary itself;
-	// this mutex guards the scheduler's pipeline sequencing.
-	jobMu sync.Mutex
+	// jobSem serializes scheduled job execution so only one pipeline runs at a
+	// time, even if cron fires overlap. The engine mutex guards the binary itself;
+	// this semaphore guards the scheduler's pipeline sequencing. It is a channel
+	// (not a sync.Mutex) so waiting for it can be bounded.
+	jobSem chan struct{}
+	// lockWait bounds how long a triggered job waits for jobSem before it is
+	// skipped, so a short job (status refresh) never costs a long one (scrub).
+	lockWait time.Duration
 }
 
 // New creates a Scheduler wired to the given engine, config, and database.
@@ -34,15 +36,22 @@ type Scheduler struct {
 // The tracker is optional; pass nil to disable active job tracking.
 func New(eng *engine.Engine, cfg *config.AgentConfig, database *sql.DB, emitter EventEmitter, tracker JobTracker, logger *slog.Logger) *Scheduler {
 	return &Scheduler{
-		cron:    cron.New(cron.WithSeconds(), cron.WithLocation(time.Local)),
-		engine:  eng,
-		cfg:     cfg,
-		db:      database,
-		emitter: emitter,
-		tracker: tracker,
-		logger:  logger,
+		cron:     cron.New(cron.WithSeconds(), cron.WithLocation(time.Local)),
+		engine:   eng,
+		cfg:      cfg,
+		db:       database,
+		emitter:  emitter,
+		tracker:  tracker,
+		logger:   logger,
+		jobSem:   make(chan struct{}, 1),
+		lockWait: defaultLockWait,
 	}
 }
+
+// defaultLockWait is how long a triggered job waits for another scheduled job
+// to finish. It covers short jobs (status refresh, ~15 s) firing in the same
+// minute as a scrub/maintenance run; a multi-hour sync still causes a skip.
+const defaultLockWait = 10 * time.Minute
 
 // Start registers all configured cron schedules and begins the cron runner.
 func (s *Scheduler) Start(ctx context.Context) error {
@@ -105,14 +114,26 @@ func (s *Scheduler) newPipeline() *Pipeline {
 	}
 }
 
-// runScheduled acquires the job mutex and runs fn with a fresh Pipeline.
-// If the mutex is already held, the job is skipped with a warning.
+// runScheduled waits up to lockWait for the job semaphore and runs fn with a
+// fresh Pipeline. If the semaphore stays busy (or ctx ends), the job is skipped:
+// logged at WARN and reported upstream as a "job_skipped" warning event.
 func (s *Scheduler) runScheduled(ctx context.Context, name string, fn func(*Pipeline, context.Context)) {
-	if !s.jobMu.TryLock() {
-		s.logger.Warn(name + " skipped: previous scheduled job still running")
+	timer := time.NewTimer(s.lockWait)
+	defer timer.Stop()
+	select {
+	case s.jobSem <- struct{}{}:
+		defer func() { <-s.jobSem }()
+	case <-timer.C:
+		msg := name + " skipped: previous scheduled job still running after " + s.lockWait.String()
+		s.logger.Warn(msg)
+		if s.emitter != nil {
+			s.emitter.EmitEvent("job_skipped", "warning", "⚠️ "+msg)
+		}
+		return
+	case <-ctx.Done():
+		s.logger.Warn(name + " skipped: shutting down")
 		return
 	}
-	defer s.jobMu.Unlock()
 	fn(s.newPipeline(), ctx)
 }
 

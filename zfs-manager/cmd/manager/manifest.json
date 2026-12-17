@@ -1,6 +1,6 @@
 {
   "name": "ZFS Manager",
-  "version": "2.2.7",
+  "version": "2.2.8",
   "description": "ZFS pool, dataset, and snapshot management for homelab servers",
   "author": "Vigil Add-ons",
   "docker_image": "ghcr.io/pineappledr/vigil-addons-zfs-manager:latest",

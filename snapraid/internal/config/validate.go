@@ -11,7 +11,8 @@ import (
 // cronParser validates standard 5-field cron expressions by prepending "0 " for the seconds field.
 var cronParser = cron.NewParser(cron.Second | cron.Minute | cron.Hour | cron.Dom | cron.Month | cron.Dow)
 
-func validateCron(name, expr string) error {
+// ValidateCron checks one standard 5-field cron expression (empty is allowed).
+func ValidateCron(name, expr string) error {
 	if expr == "" {
 		return nil
 	}
@@ -33,7 +34,7 @@ func ValidateAgentConfig(cfg *AgentConfig) error {
 		{"scheduler.status_cron", cfg.Scheduler.StatusCron},
 	}
 	for _, c := range crons {
-		if err := validateCron(c.name, c.expr); err != nil {
+		if err := ValidateCron(c.name, c.expr); err != nil {
 			return err
 		}
 	}

@@ -201,13 +201,14 @@ func (s *Server) runCommand(req ExecuteRequest) {
 			output = report.Output
 		}
 	case "scrub":
+		cur := s.cfg.Snapshot()
 		plan := req.Plan
 		if plan == "" {
-			plan = s.cfg.Scrub.Plan
+			plan = cur.Scrub.Plan
 		}
 		days := req.OlderThanDays
 		if days == 0 {
-			days = s.cfg.Scrub.OlderThanDays
+			days = cur.Scrub.OlderThanDays
 		}
 		var report *engine.ScrubReport
 		report, execErr = s.engine.Scrub(ctx, engine.ScrubOptions{Plan: plan, OlderThanDays: days}, progress)
@@ -325,30 +326,43 @@ func (s *Server) handleConfig(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	schedulerKeys := map[string]*string{
-		"maintenance_cron": &s.cfg.Scheduler.MaintenanceCron,
-		"scrub_cron":       &s.cfg.Scheduler.ScrubCron,
-		"status_cron":      &s.cfg.Scheduler.StatusCron,
-	}
+	// Validate before persisting: an invalid cron would otherwise be stored,
+	// break rescheduling, and crash the agent on the next start.
 	needReschedule := false
-
 	for key, value := range req.Values {
-		s.logger.Info("config value received", "key", key, "value", value)
-		if err := agentdb.SetCacheValue(s.db, key, value); err != nil {
-			s.logger.Error("failed to persist config value", "key", key, "error", err)
-			addonutil.WriteJSON(w, http.StatusInternalServerError, map[string]string{"error": "failed to persist config"})
-			return
-		}
-		if ptr, ok := schedulerKeys[key]; ok {
-			*ptr = value
+		if cronKeys[key] {
+			if err := config.ValidateCron(key, value); err != nil {
+				addonutil.WriteJSON(w, http.StatusBadRequest, map[string]string{"error": err.Error()})
+				return
+			}
 			needReschedule = true
 		}
 	}
+
+	for key, value := range req.Values {
+		s.logger.Info("config value received", "key", key, "value", value)
+	}
+	// Persist every key in one transaction: all keys apply or none do.
+	if err := agentdb.SetCacheValues(s.db, req.Values); err != nil {
+		s.logger.Error("failed to persist config", "error", err)
+		addonutil.WriteJSON(w, http.StatusInternalServerError, map[string]string{"error": "failed to persist config"})
+		return
+	}
+	// Apply every key to the live config so it takes effect without a restart.
+	s.cfg.Update(func(c *config.AgentConfig) {
+		for key, value := range req.Values {
+			if !applyCacheValue(c, key, value) {
+				s.logger.Warn("config key not recognised, persisted but not applied", "key", key)
+			}
+		}
+	})
 
 	if needReschedule && s.sched != nil {
 		s.logger.Info("rescheduling cron jobs after config update")
 		if err := s.sched.Reschedule(s.schedCtx); err != nil {
 			s.logger.Error("reschedule failed", "error", err)
+			addonutil.WriteJSON(w, http.StatusInternalServerError, map[string]string{"error": "config saved but rescheduling failed"})
+			return
 		}
 	}
 

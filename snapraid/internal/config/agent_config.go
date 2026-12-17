@@ -5,6 +5,7 @@ import (
 	"os"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 
 	"gopkg.in/yaml.v3"
@@ -247,4 +248,27 @@ func setFloat(s string, dst *float64) {
 
 func parseBool(s string) bool {
 	return s == "true" || s == "1"
+}
+
+// configMu guards live mutation of the process-wide AgentConfig (POST /api/config)
+// against readers (pipelines, handlers) that work from a Snapshot.
+var configMu sync.RWMutex
+
+// Update applies fn to the config under the write lock.
+func (c *AgentConfig) Update(fn func(*AgentConfig)) {
+	configMu.Lock()
+	defer configMu.Unlock()
+	fn(c)
+}
+
+// Snapshot returns a copy of the config taken under the read lock. Slices are
+// shared but only ever replaced, never mutated in place. Safe on a nil receiver.
+func (c *AgentConfig) Snapshot() *AgentConfig {
+	if c == nil {
+		return nil
+	}
+	configMu.RLock()
+	defer configMu.RUnlock()
+	cp := *c
+	return &cp
 }

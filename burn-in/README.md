@@ -539,17 +539,21 @@ All configuration uses environment variables. Vigil-related variables use the `V
 
 ### Hub Endpoints
 
+"Vigil token" = `Authorization: Bearer <VIGIL_TOKEN>`, which the Vigil server sends on its add-on proxy and form actions. A Hub without a token answers 401 on those routes.
+
 | Method | Path | Auth | Description |
 |--------|------|------|-------------|
 | `GET` | `/health` | none | Liveness check |
 | `POST` | `/api/agents/register` | PSK | Agent registration with drive inventory |
 | `GET` | `/api/agents` | none | List registered agents (used by Vigil proxy for UI) |
-| `POST` | `/api/execute` | PSK | Forward a signed command to an agent |
+| `POST` | `/api/execute` | Vigil token | Forward a command to an agent |
 | `GET` | `/api/agents/{id}/telemetry` | PSK | WebSocket: agent telemetry stream |
-| `GET` | `/api/deploy-info` | none | Returns Hub URL and PSK for the deploy wizard |
+| `GET` | `/api/deploy-info` | Vigil token | Returns Hub URL and PSK for the deploy wizard |
+| `POST` | `/api/rotate-psk` | Vigil token | Rotate the Hub PSK (body: `{"confirm":"ROTATE"}`) |
+| `DELETE` | `/api/agents/{id}` | Vigil token | Remove an agent from the registry |
 | `GET` | `/api/jobs/active` | none | Returns the latest progress state for all currently running jobs |
 | `GET` | `/api/jobs/history` | none | Fans out to all agents and returns completed job records |
-| `DELETE` | `/api/jobs/{id}` | none | Cancel a running job (forwarded to the owning agent) |
+| `DELETE` | `/api/jobs/{id}` | Vigil token | Cancel a running job (forwarded to the owning agent) |
 | `GET` | `/api/logs/history` | none | Returns stored log entries from the ring buffer (supports `?time_range=1h`) |
 | `GET` | `/api/chart/history` | none | Returns stored chart data points (supports `?component_id=...&time_range=6h`) |
 | `GET` | `/api/smart/deltas` | none | Returns the latest SMART attribute deltas for all active jobs |
@@ -598,6 +602,7 @@ All configuration uses environment variables. Vigil-related variables use the `V
 | Layer | Mechanism |
 |-------|-----------|
 | **Vigil ↔ Hub** | Bearer token (`VIGIL_TOKEN`) over WebSocket |
+| **Vigil → Hub (UI actions and proxy)** | The Hub routes that change state or return the PSK require `Authorization: Bearer <VIGIL_TOKEN>`. |
 | **Hub ↔ Agent** | Pre-shared key (`BURNIN_HUB_AGENT_PSK`) via `Authorization: Bearer` header |
 | **Command integrity** | Ed25519 signature verification on execute payloads. The signature covers all fields except `signature` itself, re-marshaled deterministically. |
 | **Drive safety** | Every operation checks that the target device is not mounted and not part of an active ZFS pool before proceeding. Conflict detection prevents two jobs from targeting the same drive simultaneously. |

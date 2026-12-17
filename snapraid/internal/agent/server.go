@@ -49,8 +49,8 @@ func NewServer(cfg *config.AgentConfig, eng *engine.Engine, database *sql.DB, co
 		mux:      http.NewServeMux(),
 		logger:   logger,
 	}
-	if cfg.Hub.PSK == "" {
-		logger.Warn("no hub PSK configured: /api/execute, /api/abort and POST /api/config are open to anyone who can reach this port")
+	if cfg.Hub.PSK == "" && cfg.Hub.URL == "" {
+		logger.Warn("standalone (hub.url empty, no PSK): /api/execute, /api/abort and POST /api/config are open to anyone who can reach this port")
 	}
 	s.routes()
 	return s

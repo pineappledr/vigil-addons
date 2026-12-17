@@ -68,9 +68,9 @@ func (s *Server) logOp(source, level, message string) {
 
 // requirePSK gates every /api/* handler on the hub PSK supplied by the
 // manager during registration (cfg.Hub.PSK). The manager forwards it as
-// Authorization: Bearer <psk> on every proxied request. Falls open when
-// no PSK is configured so unit tests and dev loops work against a bare
-// Server without passing an auth header on every request.
+// Authorization: Bearer <psk> on every proxied request. Falls open only
+// in standalone mode (hub.url set to "" in YAML and no PSK) or on a bare
+// test Server; with a hub URL (the default) and no PSK it refuses.
 func (s *Server) requirePSK(next http.HandlerFunc) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		if s.cfg == nil || (s.cfg.Hub.PSK == "" && s.cfg.Hub.URL == "") {

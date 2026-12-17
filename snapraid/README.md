@@ -146,6 +146,8 @@ volumes:
 ```
 
 > **Tip:** Environment variables (`VIGIL_URL`, `VIGIL_TOKEN`, `VIGIL_SERVER_PUBKEY`, `VIGIL_SNAPRAID_HUB_*`) override any field in the YAML — useful for keeping secrets out of the file — but the file itself must still exist at the mounted path. See [config.hub.example.yaml](config.hub.example.yaml) for every option.
+>
+> **Leave `VIGIL_SERVER_PUBKEY` / `vigil.server_pubkey` unset** unless your Vigil server signs commands. When it is set, `POST /api/command` requires an Ed25519 signature, and the Vigil server's form actions do not send one, so commands from the UI would be rejected.
 
 #### Agent (via Deploy Wizard)
 
@@ -660,6 +662,10 @@ Notifications are dispatched through the Vigil Server's notification system. Con
 | `POST` | `/api/rotate-psk` | Rotate the Hub PSK (requires `VIGIL_TOKEN` and `{"confirm":"ROTATE"}`) |
 
 ## Troubleshooting
+
+### Every UI action returns 401
+
+401 from every UI action after regenerating or rotating the add-on token in Vigil: update `VIGIL_TOKEN` in the deployment (for example the CI variable that writes it) and redeploy the Hub. The Hub logs `no VIGIL token configured` at startup when the token is missing, and `rejected request: missing or invalid VIGIL token` when it does not match.
 
 ### Sync fails with "Device or resource busy" (EBUSY)
 

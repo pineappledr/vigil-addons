@@ -413,9 +413,13 @@ The agent exposes the same write surface behind `Authorization: Bearer <psk>`. E
 |-------|-----------|
 | **Vigil ↔ Manager** | Bearer token (`VIGIL_TOKEN`) over WebSocket |
 | **Manager ↔ Agent** | Pre-shared key (PSK) via `Authorization: Bearer` header |
-| **Command integrity** | Ed25519 signature verification on write operations (POST/PUT/DELETE). The Vigil server signs commands with its private key; the Manager verifies using `VIGIL_SERVER_PUBKEY`. |
+| **Vigil → Manager** | Every API route except `/health` and the agent PSK routes requires `Authorization: Bearer <VIGIL_TOKEN>`, which the Vigil server sends on its proxy and form actions. The Manager does not verify Ed25519 signatures (`VIGIL_SERVER_PUBKEY` is not used). |
 | **PSK exposure** | PSK is redacted in all log output |
 | **PSK compromise** | Rotate via `POST /api/rotate-psk`, redeploy agents with new PSK via deploy-wizard |
 | **Agent image compatibility** | Use the `-debian` image on Proxmox/Ubuntu/Debian (glibc hosts) |
 
-> **Note:** If `VIGIL_SERVER_PUBKEY` is not configured, signature verification is disabled. This is acceptable for development but **not recommended for production**.
+> **Important:** a Manager started without `VIGIL_TOKEN` answers 401 on **every** API route except `/health` and the agent PSK routes, reads included, so the whole UI stops working. It logs `no VIGIL token configured` at startup. Always deploy it with the token.
+
+### Every UI action returns 401
+
+401 from every UI action after regenerating or rotating the add-on token in Vigil: update `VIGIL_TOKEN` in the deployment (for example the CI variable that writes it) and redeploy the Manager.

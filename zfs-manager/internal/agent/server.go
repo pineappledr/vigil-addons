@@ -2,6 +2,7 @@ package agent
 
 import (
 	"context"
+	"crypto/subtle"
 	"database/sql"
 	"encoding/json"
 	"errors"
@@ -81,7 +82,7 @@ func (s *Server) requirePSK(next http.HandlerFunc) http.HandlerFunc {
 			addonutil.WriteJSON(w, http.StatusUnauthorized, map[string]string{"error": "missing authorization header"})
 			return
 		}
-		if strings.TrimPrefix(auth, "Bearer ") != s.cfg.Hub.PSK {
+		if subtle.ConstantTimeCompare([]byte(strings.TrimPrefix(auth, "Bearer ")), []byte(s.cfg.Hub.PSK)) != 1 {
 			addonutil.WriteJSON(w, http.StatusForbidden, map[string]string{"error": "invalid pre-shared key"})
 			return
 		}

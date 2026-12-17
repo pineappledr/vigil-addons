@@ -116,7 +116,7 @@ func main() {
 			}
 		}()
 	} else {
-		logger.Warn("no vigil token configured, running in standalone mode")
+		logger.Error("no VIGIL token configured (VIGIL_TOKEN): running standalone, and ALL manager API routes except /health and the agent PSK routes will answer 401")
 	}
 
 	errCh := make(chan error, 1)

@@ -26,6 +26,7 @@ type Server struct {
 	logger      *slog.Logger
 	pskMu       sync.RWMutex
 	psk         string
+	rejectLog   *addonutil.LogLimiter
 }
 
 // NewServer creates the Hub server with all dependencies.
@@ -39,6 +40,7 @@ func NewServer(cfg *config.HubConfig, registry *Registry, aggregator *Aggregator
 		mux:         http.NewServeMux(),
 		logger:      logger,
 		psk:         psk,
+		rejectLog:   addonutil.NewLogLimiter(time.Minute),
 	}
 	if router != nil {
 		router.SetPSKSource(s.getPSK)
@@ -130,12 +132,16 @@ func (s *Server) requireVigilToken(next http.HandlerFunc) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		expected := s.cfg.Vigil.Token
 		presented, ok := strings.CutPrefix(r.Header.Get("Authorization"), "Bearer ")
-		if expected == "" || !ok || subtle.ConstantTimeCompare([]byte(presented), []byte(expected)) != 1 {
-			s.logger.Warn("rejected unauthenticated request", "path", r.URL.Path, "remote_addr", r.RemoteAddr)
-			addonutil.WriteJSON(w, http.StatusUnauthorized, map[string]string{"error": "unauthorized"})
+		switch {
+		case expected == "":
+			s.rejectLog.Warn(s.logger, "rejected request: no VIGIL token configured on this hub", "path", r.URL.Path, "remote_addr", r.RemoteAddr)
+		case !ok || subtle.ConstantTimeCompare([]byte(presented), []byte(expected)) != 1:
+			s.rejectLog.Warn(s.logger, "rejected request: missing or invalid VIGIL token", "path", r.URL.Path, "remote_addr", r.RemoteAddr)
+		default:
+			next(w, r)
 			return
 		}
-		next(w, r)
+		addonutil.WriteJSON(w, http.StatusUnauthorized, map[string]string{"error": "unauthorized"})
 	}
 }
 

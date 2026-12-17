@@ -28,6 +28,7 @@ type Server struct {
 	logger     *slog.Logger
 	pskMu      sync.RWMutex
 	psk        string
+	rejectLog  *addonutil.LogLimiter
 }
 
 // NewServer creates the manager HTTP server.
@@ -39,6 +40,7 @@ func NewServer(cfg *config.ManagerConfig, registry *Registry, aggregator *Aggreg
 		mux:        http.NewServeMux(),
 		logger:     logger,
 		psk:        psk,
+		rejectLog:  addonutil.NewLogLimiter(time.Minute),
 	}
 	s.routes()
 	return s
@@ -60,7 +62,7 @@ func (s *Server) requirePSK(next http.HandlerFunc) http.HandlerFunc {
 			addonutil.WriteJSON(w, http.StatusUnauthorized, map[string]string{"error": "missing authorization header"})
 			return
 		}
-		if strings.TrimPrefix(auth, "Bearer ") != s.getPSK() {
+		if subtle.ConstantTimeCompare([]byte(strings.TrimPrefix(auth, "Bearer ")), []byte(s.getPSK())) != 1 {
 			addonutil.WriteJSON(w, http.StatusForbidden, map[string]string{"error": "invalid pre-shared key"})
 			return
 		}
@@ -77,11 +79,18 @@ func (s *Server) requireAddonToken(next http.HandlerFunc) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		expected := s.cfg.Vigil.Token
 		auth := r.Header.Get("Authorization")
-		if expected == "" || !strings.HasPrefix(auth, "Bearer ") {
+		if expected == "" {
+			s.rejectLog.Warn(s.logger, "rejected request: no VIGIL token configured on this manager", "path", r.URL.Path, "remote_addr", r.RemoteAddr)
+			addonutil.WriteJSON(w, http.StatusUnauthorized, map[string]string{"error": "missing authorization header"})
+			return
+		}
+		if !strings.HasPrefix(auth, "Bearer ") {
+			s.rejectLog.Warn(s.logger, "rejected request: missing VIGIL token", "path", r.URL.Path, "remote_addr", r.RemoteAddr)
 			addonutil.WriteJSON(w, http.StatusUnauthorized, map[string]string{"error": "missing authorization header"})
 			return
 		}
 		if subtle.ConstantTimeCompare([]byte(strings.TrimPrefix(auth, "Bearer ")), []byte(expected)) != 1 {
+			s.rejectLog.Warn(s.logger, "rejected request: invalid VIGIL token", "path", r.URL.Path, "remote_addr", r.RemoteAddr)
 			addonutil.WriteJSON(w, http.StatusForbidden, map[string]string{"error": "invalid addon token"})
 			return
 		}

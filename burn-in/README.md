@@ -612,6 +612,13 @@ All configuration uses environment variables. Vigil-related variables use the `V
 
 401 from every UI action after regenerating or rotating the add-on token in Vigil: update `VIGIL_TOKEN` in the deployment (for example the CI variable that writes it) and redeploy the Hub. The Hub logs `no VIGIL token configured` at startup when the token is missing.
 
+### After «Rotate PSK»
+
+Rotating the hub PSK disconnects every agent: it can no longer register, stream telemetry, run or abort jobs until it
+is redeployed with the new `BURNIN_HUB_PSK`. Rotate only when no burn-in is running, then redeploy each agent (deploy
+the hub first, then the agents). If `BURNIN_HUB_AGENT_PSK` is set in the hub's environment it wins over the rotated
+value on the next restart: update it too.
+
 ### Getting the Server Public Key
 
 > Only needed if your Vigil server signs commands; its form actions do not today, so leave `BURNIN_AGENT_SERVER_PUBKEY` unset.

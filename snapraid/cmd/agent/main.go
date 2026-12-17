@@ -46,6 +46,12 @@ func main() {
 	}
 	defer db.Close()
 
+	if n, err := agentdb.CloseOrphanedJobs(db); err != nil {
+		logger.Warn("could not close orphaned jobs", "error", err)
+	} else if n > 0 {
+		logger.Info("closed orphaned jobs from a previous run", "count", n)
+	}
+
 	// Hydrate in-memory config from SQLite config_cache so user-changed
 	// settings (schedules, thresholds, etc.) survive container restarts.
 	if err := agent.HydrateConfigFromCache(db, cfg, logger); err != nil {

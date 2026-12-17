@@ -46,6 +46,24 @@ func CompleteJob(db *sql.DB, id int64, exitCode int, status, outputLog string) e
 	return nil
 }
 
+// CloseOrphanedJobs marks every "running" row as error. Call it once at
+// startup, before any job can start: a row still "running" then belongs to a
+// process that died (container recreated, crash) and would stay a zombie.
+// "error", not "aborted": aborted means a person or a gate stopped it, and a
+// killed sync left parity half-done (Anubis' snapraid-gate check reads it).
+// Only at startup: a job hung inside a live process is not covered here.
+func CloseOrphanedJobs(db *sql.DB) (int64, error) {
+	res, err := db.Exec(
+		`UPDATE job_history SET finished_at = ?, exit_code = -1, status = 'error',
+		 output_log = COALESCE(output_log, '') || ? WHERE status = 'running'`,
+		time.Now().UTC().Format(timeFmt), "\n[agent restarted while this job was running]",
+	)
+	if err != nil {
+		return 0, fmt.Errorf("close orphaned jobs: %w", err)
+	}
+	return res.RowsAffected()
+}
+
 // GetJobByID returns a single job record by its ID, including the full output_log.
 func GetJobByID(db *sql.DB, id int64) (*JobRecord, error) {
 	row := db.QueryRow(

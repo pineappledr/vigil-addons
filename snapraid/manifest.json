@@ -271,6 +271,9 @@
               {"key": "finished_at", "label": "Finished", "format": "datetime"},
               {"key": "status", "label": "Status", "format": "badge", "badge_map": {
                 "running": "warning",
+                "success": "success",
+                "error": "critical",
+                "aborted": "muted",
                 "succeeded": "success",
                 "failed": "critical",
                 "cancelled": "muted"

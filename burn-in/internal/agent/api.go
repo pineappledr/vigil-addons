@@ -2,6 +2,7 @@ package agent
 
 import (
 	"crypto/ed25519"
+	"crypto/subtle"
 	"encoding/base64"
 	"encoding/json"
 	"fmt"
@@ -9,7 +10,9 @@ import (
 	"log/slog"
 	"net/http"
 	"os"
+	"strings"
 	"sync"
+	"time"
 
 	"github.com/pineappledr/vigil-addons/shared/addonutil"
 )
@@ -53,7 +56,9 @@ type JobCommand struct {
 // AgentAPI is the HTTP server for the burn-in agent.
 type AgentAPI struct {
 	serverPubkey ed25519.PublicKey
+	psk          string
 	logger       *slog.Logger
+	rejectLog    *addonutil.LogLimiter
 	dispatcher   JobDispatcher
 	historyFn    JobHistoryFunc
 	statusFn     JobStatusFunc
@@ -83,9 +88,13 @@ func (a *AgentAPI) SetJobStatusFunc(fn JobStatusFunc) {
 // NewAgentAPI creates the agent API server.
 // pubkeyPath is the path to the Vigil server's Ed25519 public key file.
 // If empty, signature verification is disabled (for development only).
-func NewAgentAPI(pubkeyPath string, logger *slog.Logger) (*AgentAPI, error) {
+// psk is the hub pre-shared key the hub must present on the routes that
+// start or abort a job.
+func NewAgentAPI(pubkeyPath, psk string, logger *slog.Logger) (*AgentAPI, error) {
 	api := &AgentAPI{
+		psk:        psk,
 		logger:     logger,
+		rejectLog:  addonutil.NewLogLimiter(time.Minute),
 		activeJobs: make(map[string]JobCancelFunc),
 	}
 
@@ -100,17 +109,41 @@ func NewAgentAPI(pubkeyPath string, logger *slog.Logger) (*AgentAPI, error) {
 		logger.Warn("no server_pubkey configured, signature verification disabled")
 	}
 
+	if psk == "" {
+		logger.Error("no hub PSK configured (BURNIN_HUB_PSK): POST /api/execute and DELETE /api/jobs/{id} will answer 401")
+	}
+
 	return api, nil
+}
+
+// requirePSK allows the request only with Authorization: Bearer <hub PSK>,
+// which the hub sends on every call to the agent. Without a PSK configured
+// there is nothing to check against, so the route stays closed.
+func (a *AgentAPI) requirePSK(next http.HandlerFunc) http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
+		presented, ok := strings.CutPrefix(r.Header.Get("Authorization"), "Bearer ")
+		switch {
+		case a.psk == "":
+			a.rejectLog.Warn(a.logger, "rejected request: no hub PSK configured on this agent", "path", r.URL.Path, "remote_addr", r.RemoteAddr)
+		case !ok || subtle.ConstantTimeCompare([]byte(presented), []byte(a.psk)) != 1:
+			a.rejectLog.Warn(a.logger, "rejected request: missing or invalid hub PSK", "path", r.URL.Path, "remote_addr", r.RemoteAddr)
+		default:
+			next(w, r)
+			return
+		}
+		addonutil.WriteJSON(w, http.StatusUnauthorized, addonutil.ErrorResponse{Error: "unauthorized"})
+	}
 }
 
 // Handler returns an http.ServeMux with all agent routes registered.
 func (a *AgentAPI) Handler() http.Handler {
 	mux := http.NewServeMux()
 	mux.HandleFunc("GET /health", a.handleHealth)
-	mux.HandleFunc("POST /api/execute", a.handleExecute)
+	// Starting or aborting a burn-in (which overwrites the disk) needs the hub PSK.
+	mux.HandleFunc("POST /api/execute", a.requirePSK(a.handleExecute))
 	mux.HandleFunc("GET /api/jobs/history", a.handleJobHistory)
 	mux.HandleFunc("GET /api/jobs/{id}", a.handleJobStatus)
-	mux.HandleFunc("DELETE /api/jobs/{id}", a.handleAbortJob)
+	mux.HandleFunc("DELETE /api/jobs/{id}", a.requirePSK(a.handleAbortJob))
 	return mux
 }
 

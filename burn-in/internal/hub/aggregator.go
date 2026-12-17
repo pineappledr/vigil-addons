@@ -1,6 +1,7 @@
 package hub
 
 import (
+	"crypto/subtle"
 	"encoding/json"
 	"fmt"
 	"log/slog"
@@ -63,7 +64,7 @@ const maxStoredChartPoints = 2000
 type Aggregator struct {
 	upstream   *vigilclient.TelemetryClient
 	registry   *AgentRegistry
-	psk        string
+	psk        func() string // current hub PSK; shared with the server so a rotation applies here too
 	thresholds AlertThresholds
 	logger     *slog.Logger
 
@@ -100,7 +101,7 @@ func NewAggregator(upstream *vigilclient.TelemetryClient, registry *AgentRegistr
 	return &Aggregator{
 		upstream:   upstream,
 		registry:   registry,
-		psk:        psk,
+		psk:        func() string { return psk },
 		thresholds: thresholds,
 		logger:     logger,
 		conns:          make(map[string]*agentConn),
@@ -130,7 +131,8 @@ func (a *Aggregator) HandleAgentTelemetry(w http.ResponseWriter, r *http.Request
 
 	// Validate PSK.
 	auth := r.Header.Get("Authorization")
-	if !strings.HasPrefix(auth, "Bearer ") || strings.TrimPrefix(auth, "Bearer ") != a.psk {
+	presented, ok := strings.CutPrefix(auth, "Bearer ")
+	if !ok || subtle.ConstantTimeCompare([]byte(presented), []byte(a.psk())) != 1 {
 		http.Error(w, "unauthorized", http.StatusUnauthorized)
 		return
 	}

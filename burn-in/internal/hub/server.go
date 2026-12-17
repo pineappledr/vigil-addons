@@ -12,6 +12,7 @@ import (
 	"path/filepath"
 	"strings"
 	"sync"
+	"time"
 
 	"github.com/pineappledr/vigil-addons/shared/addonutil"
 )
@@ -24,6 +25,7 @@ type Server struct {
 	pskMu      sync.RWMutex
 	psk        string
 	vigilToken string
+	rejectLog  *addonutil.LogLimiter
 	listen     string
 	dataDir    string
 	logger     *slog.Logger
@@ -40,10 +42,18 @@ func NewServer(registry *AgentRegistry, aggregator *Aggregator, psk, vigilToken,
 		aggregator: aggregator,
 		psk:        psk,
 		vigilToken: vigilToken,
+		rejectLog:  addonutil.NewLogLimiter(time.Minute),
 		listen:     listen,
 		dataDir:    dataDir,
 		logger:     logger,
 		mux:        http.NewServeMux(),
+	}
+	// The router and the aggregator read the PSK through the server so a
+	// rotation reaches the agent calls and the telemetry websocket.
+	s.router.psk = s.getPSK
+	aggregator.psk = s.getPSK
+	if vigilToken == "" {
+		logger.Error("no VIGIL token configured (VIGIL_TOKEN): the write routes (execute, rotate-psk, agent and job DELETE) and /api/deploy-info will answer 401")
 	}
 	s.routes()
 	return s
@@ -107,12 +117,16 @@ func (s *Server) requirePSK(next http.HandlerFunc) http.HandlerFunc {
 func (s *Server) requireVigilToken(next http.HandlerFunc) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		presented, ok := strings.CutPrefix(r.Header.Get("Authorization"), "Bearer ")
-		if s.vigilToken == "" || !ok || subtle.ConstantTimeCompare([]byte(presented), []byte(s.vigilToken)) != 1 {
-			s.logger.Warn("rejected unauthenticated request", "path", r.URL.Path, "remote_addr", r.RemoteAddr)
-			addonutil.WriteJSON(w, http.StatusUnauthorized, addonutil.ErrorResponse{Error: "unauthorized"})
+		switch {
+		case s.vigilToken == "":
+			s.rejectLog.Warn(s.logger, "rejected request: no VIGIL token configured on this hub", "path", r.URL.Path, "remote_addr", r.RemoteAddr)
+		case !ok || subtle.ConstantTimeCompare([]byte(presented), []byte(s.vigilToken)) != 1:
+			s.rejectLog.Warn(s.logger, "rejected request: missing or invalid VIGIL token", "path", r.URL.Path, "remote_addr", r.RemoteAddr)
+		default:
+			next(w, r)
 			return
 		}
-		next(w, r)
+		addonutil.WriteJSON(w, http.StatusUnauthorized, addonutil.ErrorResponse{Error: "unauthorized"})
 	}
 }
 

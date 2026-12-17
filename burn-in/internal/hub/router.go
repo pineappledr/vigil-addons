@@ -27,6 +27,9 @@ type CommandRouter struct {
 	registry   *AgentRegistry
 	httpClient *http.Client
 	logger     *slog.Logger
+	// psk returns the hub's current pre-shared key; agents require it on
+	// the routes that start or abort a job.
+	psk func() string
 }
 
 // NewCommandRouter creates a router that resolves agents via the registry.
@@ -208,7 +211,7 @@ func (cr *CommandRouter) HandleJobHistory(w http.ResponseWriter, r *http.Request
 			continue
 		}
 
-		resp, err := cr.httpClient.Do(req) // #nosec
+		resp, err := cr.do(req)
 		if err != nil {
 			cr.logger.Debug("history fetch failed", "agent_id", agent.AgentID, "error", err)
 			continue
@@ -322,7 +325,7 @@ func (cr *CommandRouter) HandleCancelJob(w http.ResponseWriter, r *http.Request)
 			continue
 		}
 
-		resp, err := cr.httpClient.Do(req) // #nosec
+		resp, err := cr.do(req)
 		if err != nil {
 			cr.logger.Debug("cancel forward failed", "agent_id", agent.AgentID, "error", err)
 			continue
@@ -379,7 +382,7 @@ func (cr *CommandRouter) HandleJobStatus(w http.ResponseWriter, r *http.Request)
 			continue
 		}
 
-		resp, err := cr.httpClient.Do(req) // #nosec
+		resp, err := cr.do(req)
 		if err != nil {
 			cr.logger.Debug("job status fetch failed", "agent_id", agent.AgentID, "error", err)
 			continue
@@ -414,7 +417,15 @@ func (cr *CommandRouter) forwardToAgent(ctx context.Context, advertiseAddr strin
 	}
 	req.Header.Set("Content-Type", "application/json")
 
-	return cr.httpClient.Do(req) // #nosec
+	return cr.do(req)
+}
+
+// do sends a request to an agent with the hub PSK.
+func (cr *CommandRouter) do(req *http.Request) (*http.Response, error) {
+	if cr.psk != nil {
+		req.Header.Set("Authorization", "Bearer "+cr.psk())
+	}
+	return cr.httpClient.Do(req) // #nosec G107 G704 -- URL built from a registered agent and checked by validateAgentURL
 }
 
 // validateAgentURL parses the constructed URL and enforces that the scheme

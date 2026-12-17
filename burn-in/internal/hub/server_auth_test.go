@@ -9,6 +9,8 @@ import (
 	"strings"
 	"sync"
 	"testing"
+
+	"github.com/gorilla/websocket"
 )
 
 const (
@@ -20,6 +22,7 @@ const (
 type fakeAgent struct {
 	mu    sync.Mutex
 	paths []string
+	auths []string
 	srv   *httptest.Server
 }
 
@@ -29,6 +32,7 @@ func newFakeAgent(t *testing.T) *fakeAgent {
 	fa.srv = httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		fa.mu.Lock()
 		fa.paths = append(fa.paths, r.Method+" "+r.URL.Path)
+		fa.auths = append(fa.auths, r.Header.Get("Authorization"))
 		fa.mu.Unlock()
 		w.Header().Set("Content-Type", "application/json")
 		io.WriteString(w, `{"status":"accepted"}`)
@@ -209,5 +213,76 @@ func TestReadOnlyRoutes_StayOpen(t *testing.T) {
 		if rec := do(t, s, http.MethodGet, path, "", ""); rec.Code != http.StatusOK {
 			t.Errorf("GET %s: status = %d, want 200", path, rec.Code)
 		}
+	}
+}
+
+func (fa *fakeAgent) authHeaders() []string {
+	fa.mu.Lock()
+	defer fa.mu.Unlock()
+	return append([]string(nil), fa.auths...)
+}
+
+// Every call the hub makes to an agent carries the current hub PSK, which
+// the agent requires on the routes that start or abort a job.
+func TestHubToAgentCalls_SendPSK(t *testing.T) {
+	s, fa := newTestHub(t, testVigilToken)
+	bearer := "Bearer " + testVigilToken
+	do(t, s, http.MethodPost, "/api/execute", `{"agent_id":"node1","command":"smart","target":"/dev/sdz"}`, bearer)
+	do(t, s, http.MethodDelete, "/api/jobs/job-1", "", bearer)
+	do(t, s, http.MethodGet, "/api/jobs/history", "", "")
+	do(t, s, http.MethodGet, "/api/jobs/job-1", "", "")
+
+	got := fa.authHeaders()
+	if len(got) != 4 {
+		t.Fatalf("agent got %d requests (%v), want 4", len(got), fa.requests())
+	}
+	for i, a := range got {
+		if a != "Bearer "+testHubPSK {
+			t.Errorf("%s: Authorization = %q, want the hub PSK", fa.requests()[i], a)
+		}
+	}
+
+	// After a rotation the hub presents the new PSK.
+	do(t, s, http.MethodPost, "/api/rotate-psk", `{"confirm":"ROTATE"}`, bearer)
+	do(t, s, http.MethodPost, "/api/execute", `{"agent_id":"node1","command":"smart","target":"/dev/sdz"}`, bearer)
+	got = fa.authHeaders()
+	if last := got[len(got)-1]; last != "Bearer "+s.getPSK() || s.getPSK() == testHubPSK {
+		t.Errorf("after rotate: Authorization = %q, want the new PSK", last)
+	}
+}
+
+// The agent telemetry websocket must accept the PSK in force after a
+// rotation and reject the old one.
+func TestTelemetryWebsocket_FollowsRotatedPSK(t *testing.T) {
+	s, _ := newTestHub(t, testVigilToken)
+	srv := httptest.NewServer(s.Handler())
+	defer srv.Close()
+	wsURL := "ws" + strings.TrimPrefix(srv.URL, "http") + "/api/agents/node1/telemetry"
+
+	dial := func(psk string) int {
+		h := http.Header{}
+		h.Set("Authorization", "Bearer "+psk)
+		conn, resp, err := websocket.DefaultDialer.Dial(wsURL, h)
+		if err == nil {
+			conn.Close()
+			return http.StatusSwitchingProtocols
+		}
+		if resp == nil {
+			t.Fatalf("dial: %v", err)
+		}
+		return resp.StatusCode
+	}
+
+	if code := dial(testHubPSK); code != http.StatusSwitchingProtocols {
+		t.Fatalf("before rotate: status = %d, want 101", code)
+	}
+	if rec := do(t, s, http.MethodPost, "/api/rotate-psk", `{"confirm":"ROTATE"}`, "Bearer "+testVigilToken); rec.Code != http.StatusOK {
+		t.Fatalf("rotate: status = %d", rec.Code)
+	}
+	if code := dial(s.getPSK()); code != http.StatusSwitchingProtocols {
+		t.Errorf("new PSK: status = %d, want 101", code)
+	}
+	if code := dial(testHubPSK); code != http.StatusUnauthorized {
+		t.Errorf("old PSK: status = %d, want 401", code)
 	}
 }

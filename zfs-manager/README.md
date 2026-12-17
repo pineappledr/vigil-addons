@@ -317,71 +317,73 @@ See [config.manager.example.yaml](config.manager.example.yaml) and [config.agent
 
 ### Manager Endpoints
 
-Write endpoints marked **Signed** require a valid Ed25519 signature from the Vigil server (set `VIGIL_SERVER_PUBKEY` to enable verification). Read endpoints are unsigned but CSRF-protected via the `X-Requested-With: XMLHttpRequest` header on non-`GET` calls. All proxied write calls forward the body to the agent over PSK-authenticated HTTP.
+All proxied write calls forward the body to the agent over PSK-authenticated HTTP.
+
+"Vigil token" = `Authorization: Bearer <VIGIL_TOKEN>`, which the Vigil server sends on its add-on proxy and form actions. Every Manager endpoint except `/health` and the agent PSK routes requires it; a Manager without a token answers 401 on them.
 
 | Method | Path | Auth | Description |
 |--------|------|------|-------------|
 | `GET` | `/health` | None | Health check |
-| `GET` | `/api/deploy-info` | None | Returns `hub_url` + `hub_psk` for deploy-wizard |
+| `GET` | `/api/deploy-info` | Vigil token | Returns `hub_url` + `hub_psk` for deploy-wizard |
 | `POST` | `/api/agents/register` | PSK | Agent self-registration |
-| `GET` | `/api/agents` | None | List all registered agents with status |
-| `POST` | `/api/agents/{id}/alias` | None | Set a friendly alias (deprecated — alias is auto-derived) |
-| `DELETE` | `/api/agents/{id}` | None | Remove an agent |
+| `GET` | `/api/agents` | Vigil token | List all registered agents with status |
+| `POST` | `/api/agents/{id}/alias` | Vigil token | Set a friendly alias (deprecated — alias is auto-derived) |
+| `DELETE` | `/api/agents/{id}` | Vigil token | Remove an agent |
 | `POST` | `/api/telemetry/ingest` | PSK | Receive telemetry from an agent |
-| `GET` | `/api/telemetry/{agentID}` | None | Get cached telemetry for an agent |
-| `GET` | `/api/pools` | None | Pool data for selected agent (`?agent_id=`) |
-| `GET` | `/api/datasets` | None | Dataset data for selected agent (`?agent_id=`) |
-| `GET` | `/api/snapshots` | None | Snapshot data for selected agent (`?agent_id=`) |
-| `GET` | `/api/presets` | None | Dataset preset catalog (General / Media / VM / Database) |
-| `GET` | `/api/arc` | None | ARC/L2ARC snapshot |
-| `GET` | `/api/arc/metrics` | None | ARC historical metrics |
-| `GET` | `/api/arc/recommendations` | None | Plain-language ARC tuning hints |
-| `GET` | `/api/iostat` | None | `zpool iostat` snapshot |
-| `GET` | `/api/iostat/rows` | None | Per-pool / per-vdev iostat rows |
-| `GET` | `/api/disks` | None | Disk inventory (`?unused=true` for the "Add to Pool" discovery card) |
-| `GET` | `/api/pool/importable` | None | Scan for importable pools (`zpool import`) |
-| `GET` | `/api/pool/properties` | None | Pool property catalog |
-| `GET` | `/api/dataset/properties` | None | Dataset property catalog |
-| `GET` | `/api/properties/catalog` | None | Grouped property metadata with tooltips |
-| `POST` | `/api/properties/preview-diff` | None | Compute the `zfs set` diff for a proposed property change |
-| `POST` | `/api/preview` | None | Read-only preview for write endpoints (`?preview=1` forwarded to agent) |
-| `POST` | `/api/pool/create` | Signed | Create a pool (`zpool create`) |
-| `POST` | `/api/pool/import` | Signed | Import a pool (`zpool import`) |
-| `POST` | `/api/pool/export` | Signed | Export a pool (`zpool export`) |
-| `POST` | `/api/pool/add-vdev` | Signed | Expand pool with a new vdev (`zpool add`) |
-| `POST` | `/api/pool/replace` | Signed | Replace a device (`zpool replace`) |
-| `POST` | `/api/pool/clear` | Signed | Clear error counters (`zpool clear`) |
-| `PUT` | `/api/pool/properties` | Signed | Update pool properties (`zpool set`) |
-| `POST` | `/api/devices/offline` | Signed | Offline a device (`zpool offline`) |
-| `POST` | `/api/devices/online` | Signed | Online a device (`zpool online`) |
-| `POST` | `/api/devices/identify` | Signed | Blink drive-bay LED (`ledctl`) — 501 if unavailable |
-| `POST` | `/api/datasets` | Signed | Create dataset (`zfs create`) |
-| `PUT` | `/api/datasets` | Signed | Edit dataset properties (`zfs set`) |
-| `DELETE` | `/api/datasets` | Signed | Destroy dataset (`zfs destroy`) |
-| `POST` | `/api/snapshots` | Signed | Take snapshot (`zfs snapshot`) |
-| `DELETE` | `/api/snapshots` | Signed | Destroy snapshot (`zfs destroy`) |
-| `POST` | `/api/snapshots/rollback` | Signed | Rollback to snapshot (`zfs rollback`) |
-| `POST` | `/api/scrub/start` | Signed | Start scrub (`zpool scrub`) |
-| `POST` | `/api/scrub/pause` | Signed | Pause scrub (`zpool scrub -p`) |
-| `POST` | `/api/scrub/cancel` | Signed | Cancel scrub (`zpool scrub -s`) |
-| `GET` | `/api/tasks` | None | List scheduled snapshot/scrub tasks |
-| `POST` | `/api/tasks` | Signed | Create a scheduled task |
-| `PUT` | `/api/tasks/{id}` | Signed | Update a scheduled task |
-| `DELETE` | `/api/tasks/{id}` | Signed | Delete a scheduled task |
-| `GET` | `/api/tasks/{id}/history` | None | Task run history |
-| `GET` | `/api/jobs` | None | Active background jobs |
-| `GET` | `/api/retention` | None | Snapshot retention dashboard |
-| `POST` | `/api/retention/cleanup` | Signed | Run bulk snapshot cleanup |
-| `GET` | `/api/replication/tasks` | None | List replication tasks |
-| `POST` | `/api/replication/tasks` | Signed | Create a replication task |
-| `PUT` | `/api/replication/tasks/{id}` | Signed | Update a replication task |
-| `DELETE` | `/api/replication/tasks/{id}` | Signed | Delete a replication task |
-| `POST` | `/api/replication/tasks/{id}/run` | Signed | Manually trigger a replication run |
-| `GET` | `/api/replication/tasks/{id}/history` | None | Replication task run history |
-| `POST` | `/api/replication/test-connection` | Signed | Test SSH + `zfs receive` to a remote host |
-| `GET` | `/api/replication/keys/{name}/public` | Signed | Fetch the SSH public key for a replication key pair |
-| `POST` | `/api/replication/keys/{name}/rotate` | Signed | Rotate a replication SSH key pair |
-| `POST` | `/api/rotate-psk` | None | Rotate the PSK (body: `{"confirm":"ROTATE"}`) |
+| `GET` | `/api/telemetry/{agentID}` | Vigil token | Get cached telemetry for an agent |
+| `GET` | `/api/pools` | Vigil token | Pool data for selected agent (`?agent_id=`) |
+| `GET` | `/api/datasets` | Vigil token | Dataset data for selected agent (`?agent_id=`) |
+| `GET` | `/api/snapshots` | Vigil token | Snapshot data for selected agent (`?agent_id=`) |
+| `GET` | `/api/presets` | Vigil token | Dataset preset catalog (General / Media / VM / Database) |
+| `GET` | `/api/arc` | Vigil token | ARC/L2ARC snapshot |
+| `GET` | `/api/arc/metrics` | Vigil token | ARC historical metrics |
+| `GET` | `/api/arc/recommendations` | Vigil token | Plain-language ARC tuning hints |
+| `GET` | `/api/iostat` | Vigil token | `zpool iostat` snapshot |
+| `GET` | `/api/iostat/rows` | Vigil token | Per-pool / per-vdev iostat rows |
+| `GET` | `/api/disks` | Vigil token | Disk inventory (`?unused=true` for the "Add to Pool" discovery card) |
+| `GET` | `/api/pool/importable` | Vigil token | Scan for importable pools (`zpool import`) |
+| `GET` | `/api/pool/properties` | Vigil token | Pool property catalog |
+| `GET` | `/api/dataset/properties` | Vigil token | Dataset property catalog |
+| `GET` | `/api/properties/catalog` | Vigil token | Grouped property metadata with tooltips |
+| `POST` | `/api/properties/preview-diff` | Vigil token | Compute the `zfs set` diff for a proposed property change |
+| `POST` | `/api/preview` | Vigil token | Read-only preview for write endpoints (`?preview=1` forwarded to agent) |
+| `POST` | `/api/pool/create` | Vigil token | Create a pool (`zpool create`) |
+| `POST` | `/api/pool/import` | Vigil token | Import a pool (`zpool import`) |
+| `POST` | `/api/pool/export` | Vigil token | Export a pool (`zpool export`) |
+| `POST` | `/api/pool/add-vdev` | Vigil token | Expand pool with a new vdev (`zpool add`) |
+| `POST` | `/api/pool/replace` | Vigil token | Replace a device (`zpool replace`) |
+| `POST` | `/api/pool/clear` | Vigil token | Clear error counters (`zpool clear`) |
+| `PUT` | `/api/pool/properties` | Vigil token | Update pool properties (`zpool set`) |
+| `POST` | `/api/devices/offline` | Vigil token | Offline a device (`zpool offline`) |
+| `POST` | `/api/devices/online` | Vigil token | Online a device (`zpool online`) |
+| `POST` | `/api/devices/identify` | Vigil token | Blink drive-bay LED (`ledctl`) — 501 if unavailable |
+| `POST` | `/api/datasets` | Vigil token | Create dataset (`zfs create`) |
+| `PUT` | `/api/datasets` | Vigil token | Edit dataset properties (`zfs set`) |
+| `DELETE` | `/api/datasets` | Vigil token | Destroy dataset (`zfs destroy`) |
+| `POST` | `/api/snapshots` | Vigil token | Take snapshot (`zfs snapshot`) |
+| `DELETE` | `/api/snapshots` | Vigil token | Destroy snapshot (`zfs destroy`) |
+| `POST` | `/api/snapshots/rollback` | Vigil token | Rollback to snapshot (`zfs rollback`) |
+| `POST` | `/api/scrub/start` | Vigil token | Start scrub (`zpool scrub`) |
+| `POST` | `/api/scrub/pause` | Vigil token | Pause scrub (`zpool scrub -p`) |
+| `POST` | `/api/scrub/cancel` | Vigil token | Cancel scrub (`zpool scrub -s`) |
+| `GET` | `/api/tasks` | Vigil token | List scheduled snapshot/scrub tasks |
+| `POST` | `/api/tasks` | Vigil token | Create a scheduled task |
+| `PUT` | `/api/tasks/{id}` | Vigil token | Update a scheduled task |
+| `DELETE` | `/api/tasks/{id}` | Vigil token | Delete a scheduled task |
+| `GET` | `/api/tasks/{id}/history` | Vigil token | Task run history |
+| `GET` | `/api/jobs` | Vigil token | Active background jobs |
+| `GET` | `/api/retention` | Vigil token | Snapshot retention dashboard |
+| `POST` | `/api/retention/cleanup` | Vigil token | Run bulk snapshot cleanup |
+| `GET` | `/api/replication/tasks` | Vigil token | List replication tasks |
+| `POST` | `/api/replication/tasks` | Vigil token | Create a replication task |
+| `PUT` | `/api/replication/tasks/{id}` | Vigil token | Update a replication task |
+| `DELETE` | `/api/replication/tasks/{id}` | Vigil token | Delete a replication task |
+| `POST` | `/api/replication/tasks/{id}/run` | Vigil token | Manually trigger a replication run |
+| `GET` | `/api/replication/tasks/{id}/history` | Vigil token | Replication task run history |
+| `POST` | `/api/replication/test-connection` | Vigil token | Test SSH + `zfs receive` to a remote host |
+| `GET` | `/api/replication/keys/{name}/public` | Vigil token | Fetch the SSH public key for a replication key pair |
+| `POST` | `/api/replication/keys/{name}/rotate` | Vigil token | Rotate a replication SSH key pair |
+| `POST` | `/api/rotate-psk` | Vigil token | Rotate the PSK (body: `{"confirm":"ROTATE"}`) |
 
 ### Agent Endpoints
 

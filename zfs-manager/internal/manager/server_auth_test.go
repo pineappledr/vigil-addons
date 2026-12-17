@@ -98,3 +98,12 @@ func TestAddonTokenRoutes_ClosedWhenNoTokenConfigured(t *testing.T) {
 		})
 	}
 }
+
+// A wrong agent PSK answers 401, like a wrong Vigil token and like the other hubs.
+func TestAgentRegister_WrongPSKIs401(t *testing.T) {
+	s := newTestManager(t, testVigilToken)
+	body := `{"agent_id":"node2","hostname":"node2","advertise_addr":"127.0.0.1:1"}`
+	if rec := call(s, http.MethodPost, "/api/agents/register", body, "Bearer wrong-psk"); rec.Code != http.StatusUnauthorized {
+		t.Errorf("status = %d, want 401", rec.Code)
+	}
+}

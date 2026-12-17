@@ -203,6 +203,9 @@ func TestAgentRegister_StillUsesPSK(t *testing.T) {
 	if rec := do(t, s, http.MethodPost, "/api/agents/register", body, "Bearer "+testHubPSK); rec.Code != http.StatusOK {
 		t.Errorf("register with PSK: status = %d, want 200", rec.Code)
 	}
+	if rec := do(t, s, http.MethodPost, "/api/agents/register", body, "Bearer wrong-psk"); rec.Code != http.StatusUnauthorized {
+		t.Errorf("register with a wrong PSK: status = %d, want 401", rec.Code)
+	}
 	if rec := do(t, s, http.MethodPost, "/api/agents/register", body, "Bearer "+testVigilToken); rec.Code == http.StatusOK {
 		t.Error("register with the Vigil token must be rejected")
 	}

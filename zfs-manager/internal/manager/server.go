@@ -63,7 +63,7 @@ func (s *Server) requirePSK(next http.HandlerFunc) http.HandlerFunc {
 			return
 		}
 		if subtle.ConstantTimeCompare([]byte(strings.TrimPrefix(auth, "Bearer ")), []byte(s.getPSK())) != 1 {
-			addonutil.WriteJSON(w, http.StatusForbidden, map[string]string{"error": "invalid pre-shared key"})
+			addonutil.WriteJSON(w, http.StatusUnauthorized, map[string]string{"error": "invalid pre-shared key"})
 			return
 		}
 		next(w, r)

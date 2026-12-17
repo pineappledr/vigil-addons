@@ -114,7 +114,7 @@ func (s *Server) requirePSK(next http.HandlerFunc) http.HandlerFunc {
 				"expected_psk", pskHint(s.getPSK()),
 				"presented_psk", pskHint(presented),
 				"hub_psk_path", PSKPath(s.cfg.Data.RegistryPath))
-			addonutil.WriteJSON(w, http.StatusForbidden, map[string]string{
+			addonutil.WriteJSON(w, http.StatusUnauthorized, map[string]string{
 				"error": "invalid pre-shared key: the agent's configured hub_psk does not match this hub",
 			})
 			return

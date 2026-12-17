@@ -155,6 +155,14 @@ func (a *Aggregator) HandleAgentTelemetry(w http.ResponseWriter, r *http.Request
 	ac := &agentConn{agentID: agentID, conn: conn}
 
 	a.mu.Lock()
+	// A rotation after the PSK check above may already have run
+	// CloseAgentConns without seeing this conn: re-check under the lock,
+	// before touching the map, so a stale handshake never evicts a live conn.
+	if subtle.ConstantTimeCompare([]byte(presented), []byte(a.psk())) != 1 {
+		a.mu.Unlock()
+		conn.Close()
+		return
+	}
 	// Close any existing connection from the same agent.
 	if old, ok := a.conns[agentID]; ok {
 		old.conn.Close()
@@ -162,14 +170,7 @@ func (a *Aggregator) HandleAgentTelemetry(w http.ResponseWriter, r *http.Request
 	}
 	a.conns[agentID] = ac
 	connCount := len(a.conns)
-	// A rotation between the PSK check above and this point already ran
-	// CloseAgentConns without seeing this conn: re-check under the lock.
-	stale := subtle.ConstantTimeCompare([]byte(presented), []byte(a.psk())) != 1
 	a.mu.Unlock()
-	if stale {
-		conn.Close()
-		return
-	}
 
 	a.logger.Info("agent telemetry connected", "agent_id", agentID, "active_connections", connCount)
 

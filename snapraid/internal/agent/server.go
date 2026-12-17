@@ -334,11 +334,14 @@ func (s *Server) handleConfig(w http.ResponseWriter, r *http.Request) {
 
 	for key, value := range req.Values {
 		s.logger.Info("config value received", "key", key, "value", value)
-		if err := agentdb.SetCacheValue(s.db, key, value); err != nil {
-			s.logger.Error("failed to persist config value", "key", key, "error", err)
-			addonutil.WriteJSON(w, http.StatusInternalServerError, map[string]string{"error": "failed to persist config"})
-			return
-		}
+	}
+	// Persist every key in one transaction: all keys apply or none do.
+	if err := agentdb.SetCacheValues(s.db, req.Values); err != nil {
+		s.logger.Error("failed to persist config", "error", err)
+		addonutil.WriteJSON(w, http.StatusInternalServerError, map[string]string{"error": "failed to persist config"})
+		return
+	}
+	for key, value := range req.Values {
 		if ptr, ok := schedulerKeys[key]; ok {
 			*ptr = value
 			needReschedule = true

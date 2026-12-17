@@ -1,4 +1,4 @@
-FROM --platform=$BUILDPLATFORM golang:1.26.11-alpine AS builder
+FROM --platform=$BUILDPLATFORM golang:1.26.12-alpine AS builder
 ARG TARGETOS TARGETARCH
 ARG VERSION=dev
 WORKDIR /src
@@ -10,6 +10,9 @@ RUN CGO_ENABLED=0 GOOS=$TARGETOS GOARCH=$TARGETARCH \
     -o /snapraid-agent ./cmd/agent
 
 FROM debian:trixie-slim
+# Bump to force a fresh `apt-get upgrade`: the GHA layer cache otherwise reuses an old
+# upgrade layer and Trivy flags Debian fixes that are already published.
+ARG APT_REFRESH=2026-12-17
 RUN apt-get update && apt-get upgrade -y && apt-get install -y --no-install-recommends ca-certificates tzdata && rm -rf /var/lib/apt/lists/*
 RUN mkdir -p /var/lib/vigil-snapraid-agent
 COPY --from=builder /snapraid-agent /usr/local/bin/snapraid-agent

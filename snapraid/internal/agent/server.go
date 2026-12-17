@@ -201,13 +201,14 @@ func (s *Server) runCommand(req ExecuteRequest) {
 			output = report.Output
 		}
 	case "scrub":
+		cur := s.cfg.Snapshot()
 		plan := req.Plan
 		if plan == "" {
-			plan = s.cfg.Scrub.Plan
+			plan = cur.Scrub.Plan
 		}
 		days := req.OlderThanDays
 		if days == 0 {
-			days = s.cfg.Scrub.OlderThanDays
+			days = cur.Scrub.OlderThanDays
 		}
 		var report *engine.ScrubReport
 		report, execErr = s.engine.Scrub(ctx, engine.ScrubOptions{Plan: plan, OlderThanDays: days}, progress)
@@ -348,9 +349,13 @@ func (s *Server) handleConfig(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	// Apply every key to the live config so it takes effect without a restart.
-	for key, value := range req.Values {
-		applyCacheValue(s.cfg, key, value)
-	}
+	s.cfg.Update(func(c *config.AgentConfig) {
+		for key, value := range req.Values {
+			if !applyCacheValue(c, key, value) {
+				s.logger.Warn("config key not recognised, persisted but not applied", "key", key)
+			}
+		}
+	})
 
 	if needReschedule && s.sched != nil {
 		s.logger.Info("rescheduling cron jobs after config update")

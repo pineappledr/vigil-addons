@@ -127,3 +127,20 @@ func TestRescheduleDoesNotBlockOnRunningJobs(t *testing.T) {
 		t.Fatal("Reschedule blocked on a running job")
 	}
 }
+
+// Two concurrent Reschedules must leave exactly one entry per job, otherwise
+// a scrub would run twice.
+func TestConcurrentRescheduleRegistersJobsOnce(t *testing.T) {
+	s := newTestScheduler(nil)
+	s.cfg = &config.AgentConfig{}
+	s.cfg.Scheduler.StatusCron = "0 */6 * * *"
+	var wg sync.WaitGroup
+	for i := 0; i < 8; i++ {
+		wg.Add(1)
+		go func() { defer wg.Done(); _ = s.Reschedule(context.Background()) }()
+	}
+	wg.Wait()
+	if n := len(s.cron.Entries()); n != 1 {
+		t.Fatalf("%d cron entries, want 1", n)
+	}
+}

@@ -48,7 +48,8 @@ var cronKeys = map[string]bool{"maintenance_cron": true, "scrub_cron": true, "st
 
 // applyCacheValue maps a single cache key to the corresponding AgentConfig
 // field. Returns true if the key was recognised and applied.
-// The key names match the keys sent by the UI via POST /api/config.
+// The key names match the keys sent by the hub UI form (cmd/hub/manifest.json);
+// the shorter names are the config-file spellings.
 func applyCacheValue(cfg *config.AgentConfig, key, value string) bool {
 	switch key {
 	// ── Scheduler ────────────────────────────────────────────────
@@ -72,7 +73,7 @@ func applyCacheValue(cfg *config.AgentConfig, key, value string) bool {
 	// ── Scrub ───────────────────────────────────────────────────
 	case "scrub_plan":
 		cfg.Scrub.Plan = value
-	case "older_than_days":
+	case "older_than_days", "scrub_older_than_days":
 		setInt(value, &cfg.Scrub.OlderThanDays)
 	case "auto_fix_bad_blocks":
 		cfg.Scrub.AutoFixBadBlocks = parseBool(value)
@@ -82,15 +83,15 @@ func applyCacheValue(cfg *config.AgentConfig, key, value string) bool {
 		cfg.Sync.PreHash = parseBool(value)
 
 	// ── Hooks ───────────────────────────────────────────────────
-	case "pre_sync":
+	case "pre_sync", "hooks_pre_sync":
 		cfg.Hooks.PreSync = value
-	case "post_sync":
+	case "post_sync", "hooks_post_sync":
 		cfg.Hooks.PostSync = value
 
 	// ── Docker ──────────────────────────────────────────────────
-	case "pause_containers":
+	case "pause_containers", "docker_pause_containers":
 		cfg.Docker.PauseContainers = splitCSV(value)
-	case "stop_containers":
+	case "stop_containers", "docker_stop_containers":
 		cfg.Docker.StopContainers = splitCSV(value)
 
 	// ── Logging ─────────────────────────────────────────────────

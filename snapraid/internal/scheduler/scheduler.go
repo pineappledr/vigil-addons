@@ -4,6 +4,7 @@ import (
 	"context"
 	"database/sql"
 	"log/slog"
+	"sync"
 	"time"
 
 	"github.com/pineappledr/vigil-addons/snapraid/internal/config"
@@ -26,6 +27,9 @@ type Scheduler struct {
 	// this semaphore guards the scheduler's pipeline sequencing. It is a channel
 	// (not a sync.Mutex) so waiting for it can be bounded.
 	jobSem chan struct{}
+	// reschedMu serializes Reschedule so concurrent config POSTs cannot
+	// register every job twice.
+	reschedMu sync.Mutex
 	// lockWait bounds how long a triggered job waits for jobSem before it is
 	// skipped, so a short job (status refresh) never costs a long one (scrub).
 	lockWait time.Duration
@@ -55,14 +59,15 @@ const defaultLockWait = 10 * time.Minute
 
 // Start registers all configured cron schedules and begins the cron runner.
 func (s *Scheduler) Start(ctx context.Context) error {
+	cfg := s.cfg.Snapshot()
 	schedules := []struct {
 		expr string
 		name string
 		fn   func(context.Context)
 	}{
-		{s.cfg.Scheduler.MaintenanceCron, "maintenance", s.runMaintenance},
-		{s.cfg.Scheduler.ScrubCron, "scrub_only", s.runScrubOnly},
-		{s.cfg.Scheduler.StatusCron, "status_refresh", s.runStatusRefresh},
+		{cfg.Scheduler.MaintenanceCron, "maintenance", s.runMaintenance},
+		{cfg.Scheduler.ScrubCron, "scrub_only", s.runScrubOnly},
+		{cfg.Scheduler.StatusCron, "status_refresh", s.runStatusRefresh},
 	}
 
 	// robfig/cron/v3 with WithSeconds() expects 6-field expressions.
@@ -97,6 +102,8 @@ func (s *Scheduler) Stop() context.Context {
 // Reschedule stops the current cron runner, creates a fresh one, and re-registers
 // all jobs using the current values in s.cfg. Call this after updating s.cfg fields.
 func (s *Scheduler) Reschedule(ctx context.Context) error {
+	s.reschedMu.Lock()
+	defer s.reschedMu.Unlock()
 	// Do not wait for the old runner's jobs: they may be queued on jobSem for
 	// hours, and jobSem already serializes them against the new runner's jobs.
 	s.cron.Stop()
@@ -108,7 +115,7 @@ func (s *Scheduler) Reschedule(ctx context.Context) error {
 func (s *Scheduler) newPipeline() *Pipeline {
 	return &Pipeline{
 		engine:  s.engine,
-		cfg:     s.cfg,
+		cfg:     s.cfg.Snapshot(), // each run works from the config as of its start
 		db:      s.db,
 		emitter: s.emitter,
 		tracker: s.tracker,

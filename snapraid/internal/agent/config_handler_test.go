@@ -1,6 +1,9 @@
 package agent
 
 import (
+	"encoding/json"
+	"os"
+	"sync"
 	"io"
 	"log/slog"
 	"net/http"
@@ -66,4 +69,77 @@ func TestHydrateSkipsInvalidCachedCron(t *testing.T) {
 	if cfg.Scheduler.ScrubCron != "0 6 * * 0" || cfg.Scrub.Plan != "3" {
 		t.Fatalf("hydration wrong: %+v %+v", cfg.Scheduler, cfg.Scrub)
 	}
+}
+
+// Every field the hub UI form can send must be understood by the agent.
+// agent_id is consumed by the hub; disk_aliases is not implemented anywhere yet.
+func TestManifestConfigFieldsAreHandled(t *testing.T) {
+	raw, err := os.ReadFile("../../cmd/hub/manifest.json")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var m struct {
+		Pages []struct {
+			Components []struct {
+				Config struct {
+					Action string `json:"action"`
+					Fields []struct {
+						Name string `json:"name"`
+					} `json:"fields"`
+				} `json:"config"`
+			} `json:"components"`
+		} `json:"pages"`
+	}
+	if err := json.Unmarshal(raw, &m); err != nil {
+		t.Fatal(err)
+	}
+	seen := 0
+	for _, p := range m.Pages {
+		for _, c := range p.Components {
+			if c.Config.Action != "config" {
+				continue
+			}
+			for _, f := range c.Config.Fields {
+				seen++
+				if f.Name == "agent_id" || f.Name == "disk_aliases" {
+					continue
+				}
+				if !applyCacheValue(&config.AgentConfig{}, f.Name, "1") {
+					t.Errorf("manifest field %q is not handled by the agent", f.Name)
+				}
+			}
+		}
+	}
+	if seen == 0 {
+		t.Fatal("no config fields found in manifest")
+	}
+}
+
+// Concurrent POSTs and pipeline-style readers must not race on the config.
+func TestHandleConfigConcurrentWithReaders(t *testing.T) {
+	s := configServer(t)
+	stop := make(chan struct{})
+	var wg sync.WaitGroup
+	wg.Add(1)
+	go func() {
+		defer wg.Done()
+		for {
+			select {
+			case <-stop:
+				return
+			default:
+				c := s.cfg.Snapshot()
+				_ = c.Scrub.Plan + c.Hooks.PreSync
+				_ = len(c.Docker.PauseContainers)
+			}
+		}
+	}()
+	for i := 0; i < 50; i++ {
+		rec := postConfig(s, `{"values":{"scrub_plan":"2","hooks_pre_sync":"x","docker_pause_containers":"a,b"}}`)
+		if rec.Code != http.StatusOK {
+			t.Fatalf("code %d", rec.Code)
+		}
+	}
+	close(stop)
+	wg.Wait()
 }

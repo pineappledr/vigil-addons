@@ -155,6 +155,14 @@ func (a *Aggregator) HandleAgentTelemetry(w http.ResponseWriter, r *http.Request
 	ac := &agentConn{agentID: agentID, conn: conn}
 
 	a.mu.Lock()
+	// A rotation after the PSK check above may already have run
+	// CloseAgentConns without seeing this conn: re-check under the lock,
+	// before touching the map, so a stale handshake never evicts a live conn.
+	if subtle.ConstantTimeCompare([]byte(presented), []byte(a.psk())) != 1 {
+		a.mu.Unlock()
+		conn.Close()
+		return
+	}
 	// Close any existing connection from the same agent.
 	if old, ok := a.conns[agentID]; ok {
 		old.conn.Close()
@@ -607,6 +615,16 @@ func (a *Aggregator) QueryActiveJobs() []ProgressPayload {
 		jobs = append(jobs, p)
 	}
 	return jobs
+}
+
+// CloseAgentConns drops every agent telemetry websocket. Called after a PSK
+// rotation: the agents reconnect and must present the new key.
+func (a *Aggregator) CloseAgentConns() {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	for _, ac := range a.conns {
+		ac.conn.Close()
+	}
 }
 
 // BusyAgentIDs returns a set of agent IDs that currently have active jobs.

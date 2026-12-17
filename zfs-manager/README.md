@@ -412,7 +412,7 @@ The agent exposes the same write surface behind `Authorization: Bearer <psk>`. E
 | Layer | Mechanism |
 |-------|-----------|
 | **Vigil ↔ Manager** | Bearer token (`VIGIL_TOKEN`) over WebSocket |
-| **Manager ↔ Agent** | Pre-shared key (PSK) via `Authorization: Bearer` header |
+| **Manager ↔ Agent** | Pre-shared key (PSK) via `Authorization: Bearer` header; a missing or wrong key gets 401. An agent without a PSK logs an error at startup and answers 401 on every `/api/*` route. The hub URL has a default, so an agent only runs open in explicit standalone mode: `hub: {url: ""}` in its YAML and no PSK. |
 | **Vigil → Manager** | Every API route except `/health` and the agent PSK routes requires `Authorization: Bearer <VIGIL_TOKEN>`, which the Vigil server sends on its proxy and form actions. The Manager does not verify Ed25519 signatures (`VIGIL_SERVER_PUBKEY` is not used). |
 | **PSK exposure** | PSK is redacted in all log output |
 | **PSK compromise** | Rotate via `POST /api/rotate-psk`, redeploy agents with new PSK via deploy-wizard |

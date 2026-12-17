@@ -135,6 +135,9 @@ func main() {
 
 	// Self-register with the Hub (retries in background)
 	if cfg.Hub.URL != "" {
+		if cfg.Hub.PSK == "" {
+			logger.Error("hub URL set but no hub PSK (hub.psk / HUB_PSK): registration will fail and the write routes (execute, abort, config) answer 401 (set the PSK, or hub.url: \"\" in YAML for standalone)")
+		}
 		if advertiseAddr == "" {
 			logger.Error("VIGIL_SNAPRAID_AGENT_ADVERTISE_ADDR is required for Hub registration (set to http://<host-LAN-IP>:<port>)")
 		} else {

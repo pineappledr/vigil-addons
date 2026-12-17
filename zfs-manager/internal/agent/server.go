@@ -68,12 +68,12 @@ func (s *Server) logOp(source, level, message string) {
 
 // requirePSK gates every /api/* handler on the hub PSK supplied by the
 // manager during registration (cfg.Hub.PSK). The manager forwards it as
-// Authorization: Bearer <psk> on every proxied request. Falls open when
-// no PSK is configured so unit tests and dev loops work against a bare
-// Server without passing an auth header on every request.
+// Authorization: Bearer <psk> on every proxied request. Falls open only
+// in standalone mode (hub.url set to "" in YAML and no PSK) or on a bare
+// test Server; with a hub URL (the default) and no PSK it refuses.
 func (s *Server) requirePSK(next http.HandlerFunc) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
-		if s.cfg == nil || s.cfg.Hub.PSK == "" {
+		if s.cfg == nil || (s.cfg.Hub.PSK == "" && s.cfg.Hub.URL == "") {
 			next(w, r)
 			return
 		}
@@ -82,8 +82,8 @@ func (s *Server) requirePSK(next http.HandlerFunc) http.HandlerFunc {
 			addonutil.WriteJSON(w, http.StatusUnauthorized, map[string]string{"error": "missing authorization header"})
 			return
 		}
-		if subtle.ConstantTimeCompare([]byte(strings.TrimPrefix(auth, "Bearer ")), []byte(s.cfg.Hub.PSK)) != 1 {
-			addonutil.WriteJSON(w, http.StatusForbidden, map[string]string{"error": "invalid pre-shared key"})
+		if s.cfg.Hub.PSK == "" || subtle.ConstantTimeCompare([]byte(strings.TrimPrefix(auth, "Bearer ")), []byte(s.cfg.Hub.PSK)) != 1 {
+			addonutil.WriteJSON(w, http.StatusUnauthorized, map[string]string{"error": "invalid pre-shared key"})
 			return
 		}
 		next(w, r)

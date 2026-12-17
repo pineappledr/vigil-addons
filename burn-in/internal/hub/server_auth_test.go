@@ -4,11 +4,13 @@ import (
 	"encoding/json"
 	"io"
 	"log/slog"
+	"net"
 	"net/http"
 	"net/http/httptest"
 	"strings"
 	"sync"
 	"testing"
+	"time"
 
 	"github.com/gorilla/websocket"
 )
@@ -201,6 +203,9 @@ func TestAgentRegister_StillUsesPSK(t *testing.T) {
 	if rec := do(t, s, http.MethodPost, "/api/agents/register", body, "Bearer "+testHubPSK); rec.Code != http.StatusOK {
 		t.Errorf("register with PSK: status = %d, want 200", rec.Code)
 	}
+	if rec := do(t, s, http.MethodPost, "/api/agents/register", body, "Bearer wrong-psk"); rec.Code != http.StatusUnauthorized {
+		t.Errorf("register with a wrong PSK: status = %d, want 401", rec.Code)
+	}
 	if rec := do(t, s, http.MethodPost, "/api/agents/register", body, "Bearer "+testVigilToken); rec.Code == http.StatusOK {
 		t.Error("register with the Vigil token must be rejected")
 	}
@@ -284,5 +289,71 @@ func TestTelemetryWebsocket_FollowsRotatedPSK(t *testing.T) {
 	}
 	if code := dial(testHubPSK); code != http.StatusUnauthorized {
 		t.Errorf("old PSK: status = %d, want 401", code)
+	}
+}
+
+// A telemetry websocket opened with the old PSK must not outlive a rotation:
+// rotating is how the owner cuts off a leaked key.
+func TestTelemetryWebsocket_ClosedOnRotation(t *testing.T) {
+	s, _ := newTestHub(t, testVigilToken)
+	srv := httptest.NewServer(s.Handler())
+	defer srv.Close()
+	wsURL := "ws" + strings.TrimPrefix(srv.URL, "http") + "/api/agents/node1/telemetry"
+
+	h := http.Header{}
+	h.Set("Authorization", "Bearer "+testHubPSK)
+	conn, _, err := websocket.DefaultDialer.Dial(wsURL, h)
+	if err != nil {
+		t.Fatalf("dial: %v", err)
+	}
+	defer conn.Close()
+
+	if rec := do(t, s, http.MethodPost, "/api/rotate-psk", `{"confirm":"ROTATE"}`, "Bearer "+testVigilToken); rec.Code != http.StatusOK {
+		t.Fatalf("rotate: status = %d", rec.Code)
+	}
+	conn.SetReadDeadline(time.Now().Add(2 * time.Second))
+	if _, _, err := conn.ReadMessage(); err == nil {
+		t.Fatal("old-PSK websocket still open after rotation")
+	} else if ne, ok := err.(net.Error); ok && ne.Timeout() {
+		t.Fatal("old-PSK websocket still open after rotation (read timed out)")
+	}
+}
+
+// A handshake that passed the PSK check just before a rotation must be closed
+// by the re-check, and must leave no entry behind. The PSK getter returns the
+// old key on its first call (the handshake check) and the new one after.
+func TestTelemetryWebsocket_RotationMidHandshake(t *testing.T) {
+	s, _ := newTestHub(t, testVigilToken)
+	var calls int
+	var mu sync.Mutex
+	s.aggregator.psk = func() string {
+		mu.Lock()
+		defer mu.Unlock()
+		calls++
+		if calls == 1 {
+			return testHubPSK
+		}
+		return "rotated-psk-0123456789abcdef0123456789"
+	}
+	srv := httptest.NewServer(s.Handler())
+	defer srv.Close()
+	h := http.Header{}
+	h.Set("Authorization", "Bearer "+testHubPSK)
+	conn, _, err := websocket.DefaultDialer.Dial("ws"+strings.TrimPrefix(srv.URL, "http")+"/api/agents/node1/telemetry", h)
+	if err != nil {
+		t.Fatalf("dial: %v", err)
+	}
+	defer conn.Close()
+	conn.SetReadDeadline(time.Now().Add(2 * time.Second))
+	if _, _, err := conn.ReadMessage(); err == nil {
+		t.Fatal("stale handshake left open")
+	} else if ne, ok := err.(net.Error); ok && ne.Timeout() {
+		t.Fatal("stale handshake left open (read timed out)")
+	}
+	s.aggregator.mu.Lock()
+	n := len(s.aggregator.conns)
+	s.aggregator.mu.Unlock()
+	if n != 0 {
+		t.Fatalf("a.conns has %d entries after a stale handshake, want 0", n)
 	}
 }

@@ -82,18 +82,18 @@ func (s *Server) handleHealth(w http.ResponseWriter, r *http.Request) {
 }
 
 // requirePSK allows the request only with `Authorization: Bearer <hub PSK>`,
-// the same key the agent uses to talk to its hub. An agent with no PSK
-// configured (standalone, no hub) stays open, as before, and says so at startup.
+// the same key the agent uses to talk to its hub. A standalone agent (no hub,
+// no PSK) stays open, as before; one pointed at a hub without a PSK is closed.
 func (s *Server) requirePSK(next http.HandlerFunc) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		psk := s.cfg.Hub.PSK
-		if psk == "" {
+		if psk == "" && s.cfg.Hub.URL == "" {
 			next(w, r)
 			return
 		}
 		auth := r.Header.Get("Authorization")
 		presented, hasBearer := strings.CutPrefix(auth, "Bearer ")
-		if !hasBearer || subtle.ConstantTimeCompare([]byte(presented), []byte(psk)) != 1 {
+		if !hasBearer || psk == "" || subtle.ConstantTimeCompare([]byte(presented), []byte(psk)) != 1 {
 			s.logger.Warn("rejected unauthenticated request", "path", r.URL.Path, "remote_addr", r.RemoteAddr)
 			addonutil.WriteJSON(w, http.StatusUnauthorized, map[string]string{"error": "missing or invalid pre-shared key"})
 			return

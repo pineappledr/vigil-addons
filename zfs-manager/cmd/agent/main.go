@@ -79,6 +79,9 @@ func main() {
 
 	// Self-register with the Hub (retries in background).
 	if cfg.Hub.URL != "" {
+		if cfg.Hub.PSK == "" {
+			logger.Error("hub URL set but no hub PSK: registration will fail and the agent's write routes answer 401")
+		}
 		advertiseAddr := cfg.Identity.AdvertiseAddr
 		if advertiseAddr == "" {
 			logger.Error("VIGIL_ZFS_AGENT_ADVERTISE_ADDR is required for Hub registration")

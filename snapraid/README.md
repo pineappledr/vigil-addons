@@ -630,7 +630,7 @@ Notifications are dispatched through the Vigil Server's notification system. Con
 |-------|-----------|
 | **Vigil ↔ Hub** | Bearer token (`VIGIL_TOKEN`) over WebSocket |
 | **Vigil → Hub (UI actions and proxy)** | The Hub routes that change state or return the PSK require `Authorization: Bearer <VIGIL_TOKEN>`, which the Vigil server sends. Without a configured token they answer 401. |
-| **Hub ↔ Agent** | Pre-shared key (PSK) via `Authorization: Bearer` header |
+| **Hub ↔ Agent** | Pre-shared key (PSK) via `Authorization: Bearer` header. The agent requires it on `POST /api/execute`, `/api/abort` and `/api/config`. An agent with a hub URL but no PSK logs an error at startup and answers 401 on those routes; only a standalone agent (no hub URL, no PSK) leaves them open. |
 | **Command integrity** | Optional: if `VIGIL_SERVER_PUBKEY` is set, `POST /api/command` also requires an Ed25519 `signature` field. The Vigil server's form actions do not sign commands, so leave it unset when commands come from the Vigil UI; the `VIGIL_TOKEN` check above is what authenticates them. |
 
 ## API Reference

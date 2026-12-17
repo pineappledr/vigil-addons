@@ -56,8 +56,8 @@ func TestDeployInfo_RequiresAddonToken(t *testing.T) {
 	} {
 		t.Run(name, func(t *testing.T) {
 			rec := call(s, http.MethodGet, "/api/deploy-info", "", auth)
-			if rec.Code != http.StatusUnauthorized && rec.Code != http.StatusForbidden {
-				t.Errorf("status = %d, want 401/403", rec.Code)
+			if rec.Code != http.StatusUnauthorized {
+				t.Errorf("status = %d, want 401", rec.Code)
 			}
 			if strings.Contains(rec.Body.String(), testHubPSK) {
 				t.Error("response leaks the hub PSK")

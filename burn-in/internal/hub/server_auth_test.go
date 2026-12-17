@@ -4,11 +4,13 @@ import (
 	"encoding/json"
 	"io"
 	"log/slog"
+	"net"
 	"net/http"
 	"net/http/httptest"
 	"strings"
 	"sync"
 	"testing"
+	"time"
 
 	"github.com/gorilla/websocket"
 )
@@ -284,5 +286,32 @@ func TestTelemetryWebsocket_FollowsRotatedPSK(t *testing.T) {
 	}
 	if code := dial(testHubPSK); code != http.StatusUnauthorized {
 		t.Errorf("old PSK: status = %d, want 401", code)
+	}
+}
+
+// A telemetry websocket opened with the old PSK must not outlive a rotation:
+// rotating is how the owner cuts off a leaked key.
+func TestTelemetryWebsocket_ClosedOnRotation(t *testing.T) {
+	s, _ := newTestHub(t, testVigilToken)
+	srv := httptest.NewServer(s.Handler())
+	defer srv.Close()
+	wsURL := "ws" + strings.TrimPrefix(srv.URL, "http") + "/api/agents/node1/telemetry"
+
+	h := http.Header{}
+	h.Set("Authorization", "Bearer "+testHubPSK)
+	conn, _, err := websocket.DefaultDialer.Dial(wsURL, h)
+	if err != nil {
+		t.Fatalf("dial: %v", err)
+	}
+	defer conn.Close()
+
+	if rec := do(t, s, http.MethodPost, "/api/rotate-psk", `{"confirm":"ROTATE"}`, "Bearer "+testVigilToken); rec.Code != http.StatusOK {
+		t.Fatalf("rotate: status = %d", rec.Code)
+	}
+	conn.SetReadDeadline(time.Now().Add(2 * time.Second))
+	if _, _, err := conn.ReadMessage(); err == nil {
+		t.Fatal("old-PSK websocket still open after rotation")
+	} else if ne, ok := err.(net.Error); ok && ne.Timeout() {
+		t.Fatal("old-PSK websocket still open after rotation (read timed out)")
 	}
 }

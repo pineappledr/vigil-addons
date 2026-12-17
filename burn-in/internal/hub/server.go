@@ -243,6 +243,8 @@ func (s *Server) handleRotatePSK(w http.ResponseWriter, r *http.Request) {
 	s.pskMu.Lock()
 	s.psk = newPSK
 	s.pskMu.Unlock()
+	// Websockets authenticated with the old PSK must not outlive it.
+	s.aggregator.CloseAgentConns()
 
 	pskPath := filepath.Join(s.dataDir, "hub.psk")
 	if err := os.MkdirAll(s.dataDir, 0o700); err != nil {

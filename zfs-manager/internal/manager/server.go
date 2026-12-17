@@ -91,7 +91,7 @@ func (s *Server) requireAddonToken(next http.HandlerFunc) http.HandlerFunc {
 		}
 		if subtle.ConstantTimeCompare([]byte(strings.TrimPrefix(auth, "Bearer ")), []byte(expected)) != 1 {
 			s.rejectLog.Warn(s.logger, "rejected request: invalid VIGIL token", "path", r.URL.Path, "remote_addr", r.RemoteAddr)
-			addonutil.WriteJSON(w, http.StatusForbidden, map[string]string{"error": "invalid addon token"})
+			addonutil.WriteJSON(w, http.StatusUnauthorized, map[string]string{"error": "invalid addon token"})
 			return
 		}
 		next(w, r)

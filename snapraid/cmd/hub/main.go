@@ -147,7 +147,7 @@ func main() {
 			}
 		}()
 	} else {
-		logger.Warn("no vigil token configured, running in standalone mode")
+		logger.Error("no VIGIL token configured (VIGIL_TOKEN): running standalone, and the write routes (command, config, rotate-psk, agent and job DELETE) and /api/deploy-info will answer 401")
 	}
 
 	// Start HTTP server.

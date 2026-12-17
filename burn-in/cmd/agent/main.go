@@ -50,7 +50,7 @@ func run(logger *slog.Logger) error {
 	hubClient := agent.NewHubClient(cfg.Hub.URL, cfg.Hub.PSK, cfg.Agent.ID, advAddr, logger)
 
 	// Agent REST API with Ed25519 signature verification and job management.
-	agentAPI, err := agent.NewAgentAPI(cfg.Agent.ServerPubkey, logger)
+	agentAPI, err := agent.NewAgentAPI(cfg.Agent.ServerPubkey, cfg.Hub.PSK, logger)
 	if err != nil {
 		return err
 	}

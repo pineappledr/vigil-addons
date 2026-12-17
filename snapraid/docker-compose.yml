@@ -11,7 +11,8 @@
 #      Then edit config.hub.yaml and fill in:
 #        vigil.server_url : URL of your Vigil Server   (e.g. http://vigil.local:9080)
 #        vigil.token      : add-on registration token  (Vigil UI → Add-ons → Add Add-on)
-#        vigil.server_pubkey : base64 Ed25519 key      (shown in the Add Add-on dialog)
+#        vigil.server_pubkey : leave EMPTY unless your Vigil server signs
+#                              commands; when set, UI commands are rejected
 #
 #      The Hub REQUIRES a config file — it will not start without one.
 #      Environment variables (VIGIL_URL, VIGIL_TOKEN, VIGIL_SERVER_PUBKEY,

@@ -1,6 +1,7 @@
 package hub
 
 import (
+	"crypto/subtle"
 	"encoding/json"
 	"fmt"
 	"io"
@@ -25,6 +26,7 @@ type Server struct {
 	logger      *slog.Logger
 	pskMu       sync.RWMutex
 	psk         string
+	rejectLog   *addonutil.LogLimiter
 }
 
 // NewServer creates the Hub server with all dependencies.
@@ -38,6 +40,7 @@ func NewServer(cfg *config.HubConfig, registry *Registry, aggregator *Aggregator
 		mux:         http.NewServeMux(),
 		logger:      logger,
 		psk:         psk,
+		rejectLog:   addonutil.NewLogLimiter(time.Minute),
 	}
 	if router != nil {
 		router.SetPSKSource(s.getPSK)
@@ -104,7 +107,7 @@ func (s *Server) requirePSK(next http.HandlerFunc) http.HandlerFunc {
 			return
 		}
 		presented := strings.TrimPrefix(auth, "Bearer ")
-		if presented != s.getPSK() {
+		if subtle.ConstantTimeCompare([]byte(presented), []byte(s.getPSK())) != 1 {
 			s.logger.Warn("rejected request: pre-shared key mismatch — the agent's hub_psk does not match this hub's PSK; re-run the deploy wizard or copy the PSK from the hub's PSK file into the agent config",
 				"path", r.URL.Path,
 				"remote_addr", r.RemoteAddr,
@@ -120,17 +123,42 @@ func (s *Server) requirePSK(next http.HandlerFunc) http.HandlerFunc {
 	}
 }
 
+// requireVigilToken gates the routes Vigil server calls on behalf of a
+// logged-in user (form actions and the add-on proxy) on the add-on
+// registration token, which Vigil server sends as Authorization: Bearer.
+// With no token configured (standalone) there is nothing to check against,
+// so the routes stay closed rather than open.
+func (s *Server) requireVigilToken(next http.HandlerFunc) http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
+		expected := s.cfg.Vigil.Token
+		presented, ok := strings.CutPrefix(r.Header.Get("Authorization"), "Bearer ")
+		switch {
+		case expected == "":
+			s.rejectLog.Warn(s.logger, "rejected request: no VIGIL token configured on this hub", "path", r.URL.Path, "remote_addr", r.RemoteAddr)
+		case !ok || subtle.ConstantTimeCompare([]byte(presented), []byte(expected)) != 1:
+			s.rejectLog.Warn(s.logger, "rejected request: missing or invalid VIGIL token", "path", r.URL.Path, "remote_addr", r.RemoteAddr)
+		default:
+			next(w, r)
+			return
+		}
+		addonutil.WriteJSON(w, http.StatusUnauthorized, map[string]string{"error": "unauthorized"})
+	}
+}
+
 func (s *Server) routes() {
+	// Routes that change state or return a secret take the Vigil token;
+	// agent-facing routes take the PSK; read-only GETs stay open.
+	vigil := s.requireVigilToken
 	s.mux.HandleFunc("GET /health", s.handleHealth)
-	s.mux.HandleFunc("GET /api/deploy-info", s.handleDeployInfo)
+	s.mux.HandleFunc("GET /api/deploy-info", vigil(s.handleDeployInfo))
 	s.mux.HandleFunc("POST /api/agents/register", s.requirePSK(s.handleAgentRegister))
 	s.mux.HandleFunc("GET /api/agents", s.handleAgentList)
-	s.mux.HandleFunc("POST /api/command", s.handleCommand)
+	s.mux.HandleFunc("POST /api/command", vigil(s.handleCommand))
 	s.mux.HandleFunc("POST /api/telemetry/ingest", s.requirePSK(s.handleTelemetryIngest))
-	s.mux.HandleFunc("POST /api/config/{agentID}", s.handleConfigForward)
-	s.mux.HandleFunc("POST /api/config", s.handleConfigFromBody)
+	s.mux.HandleFunc("POST /api/config/{agentID}", vigil(s.handleConfigForward))
+	s.mux.HandleFunc("POST /api/config", vigil(s.handleConfigFromBody))
 	s.mux.HandleFunc("GET /api/config", s.handleGetConfig)
-	s.mux.HandleFunc("DELETE /api/agents/{id}", s.handleAgentDelete)
+	s.mux.HandleFunc("DELETE /api/agents/{id}", vigil(s.handleAgentDelete))
 	s.mux.HandleFunc("GET /api/jobs/history", s.handleProxyToAgent)
 	s.mux.HandleFunc("GET /api/jobs/{id}", s.handleProxyToAgent)
 	s.mux.HandleFunc("GET /api/logs/history", s.handleProxyToAgent)
@@ -139,8 +167,8 @@ func (s *Server) routes() {
 	s.mux.HandleFunc("GET /api/disk_storage", s.handleTelemetryField)
 	s.mux.HandleFunc("POST /api/logs/ingest", s.requirePSK(s.handleLogIngest))
 	s.mux.HandleFunc("GET /api/jobs/active", s.handleActiveJobs)
-	s.mux.HandleFunc("DELETE /api/jobs/{id}", s.handleCancelJob)
-	s.mux.HandleFunc("POST /api/rotate-psk", s.handleRotatePSK)
+	s.mux.HandleFunc("DELETE /api/jobs/{id}", vigil(s.handleCancelJob))
+	s.mux.HandleFunc("POST /api/rotate-psk", vigil(s.handleRotatePSK))
 }
 
 func (s *Server) handleHealth(w http.ResponseWriter, r *http.Request) {
@@ -148,7 +176,8 @@ func (s *Server) handleHealth(w http.ResponseWriter, r *http.Request) {
 }
 
 // handleDeployInfo returns connection details that the deploy-wizard
-// prefills into the agent docker-compose template.
+// prefills into the agent docker-compose template. It carries the PSK, so
+// it is only served to Vigil server (the wizard fetches it via the proxy).
 func (s *Server) handleDeployInfo(w http.ResponseWriter, r *http.Request) {
 	addonutil.WriteJSON(w, http.StatusOK, map[string]string{
 		"hub_url": fmt.Sprintf("http://%s:%d", r.Host, s.cfg.Listen.Port),

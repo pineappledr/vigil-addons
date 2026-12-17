@@ -146,6 +146,8 @@ volumes:
 ```
 
 > **Tip:** Environment variables (`VIGIL_URL`, `VIGIL_TOKEN`, `VIGIL_SERVER_PUBKEY`, `VIGIL_SNAPRAID_HUB_*`) override any field in the YAML — useful for keeping secrets out of the file — but the file itself must still exist at the mounted path. See [config.hub.example.yaml](config.hub.example.yaml) for every option.
+>
+> **Leave `VIGIL_SERVER_PUBKEY` / `vigil.server_pubkey` unset** unless your Vigil server signs commands. When it is set, `POST /api/command` requires an Ed25519 signature, and the Vigil server's form actions do not send one, so commands from the UI would be rejected.
 
 #### Agent (via Deploy Wizard)
 
@@ -627,10 +629,9 @@ Notifications are dispatched through the Vigil Server's notification system. Con
 | Layer | Mechanism |
 |-------|-----------|
 | **Vigil ↔ Hub** | Bearer token (`VIGIL_TOKEN`) over WebSocket |
+| **Vigil → Hub (UI actions and proxy)** | The Hub routes that change state or return the PSK require `Authorization: Bearer <VIGIL_TOKEN>`, which the Vigil server sends. Without a configured token they answer 401. |
 | **Hub ↔ Agent** | Pre-shared key (PSK) via `Authorization: Bearer` header |
-| **Command integrity** | Ed25519 signature verification on commands routed through the Hub. The Vigil server signs commands with its private key; the Hub verifies using `VIGIL_SERVER_PUBKEY`. |
-
-> **Note:** If `VIGIL_SERVER_PUBKEY` is not configured, signature verification is disabled. This is acceptable for development but **not recommended for production**.
+| **Command integrity** | Optional: if `VIGIL_SERVER_PUBKEY` is set, `POST /api/command` also requires an Ed25519 `signature` field. The Vigil server's form actions do not sign commands, so leave it unset when commands come from the Vigil UI; the `VIGIL_TOKEN` check above is what authenticates them. |
 
 ## API Reference
 
@@ -649,17 +650,22 @@ Notifications are dispatched through the Vigil Server's notification system. Con
 | Method | Path | Description |
 |--------|------|-------------|
 | `GET` | `/health` | Health check |
-| `GET` | `/api/deploy-info` | Returns Hub URL and PSK for the deploy-wizard prefill |
+| `GET` | `/api/deploy-info` | Returns Hub URL and PSK for the deploy-wizard prefill (requires `Authorization: Bearer <VIGIL_TOKEN>`) |
 | `POST` | `/api/agents/register` | Agent self-registration (requires `Authorization: Bearer <psk>`) |
 | `GET` | `/api/agents` | List registered Agents |
-| `DELETE` | `/api/agents/{id}` | Remove an Agent from the registry |
-| `POST` | `/api/command` | Route a command to a target Agent |
+| `DELETE` | `/api/agents/{id}` | Remove an Agent from the registry (requires `VIGIL_TOKEN`) |
+| `POST` | `/api/command` | Route a command to a target Agent (requires `VIGIL_TOKEN`) |
 | `POST` | `/api/telemetry/ingest` | Receive Agent telemetry (requires `Authorization: Bearer <psk>`) |
-| `POST` | `/api/config/{agentID}` | Forward config update to Agent |
-| `POST` | `/api/config` | Forward config update (agent_id in body, used by Vigil proxy) |
-| `POST` | `/api/rotate-psk` | Rotate the Hub PSK (requires `{"confirm":"ROTATE"}`) |
+| `POST` | `/api/config/{agentID}` | Forward config update to Agent (requires `VIGIL_TOKEN`) |
+| `POST` | `/api/config` | Forward config update (agent_id in body, used by Vigil proxy; requires `VIGIL_TOKEN`) |
+| `DELETE` | `/api/jobs/{id}` | Abort the active job (requires `VIGIL_TOKEN`) |
+| `POST` | `/api/rotate-psk` | Rotate the Hub PSK (requires `VIGIL_TOKEN` and `{"confirm":"ROTATE"}`) |
 
 ## Troubleshooting
+
+### Every UI action returns 401
+
+401 from every UI action after regenerating or rotating the add-on token in Vigil: update `VIGIL_TOKEN` in the deployment (for example the CI variable that writes it) and redeploy the Hub. The Hub logs `no VIGIL token configured` at startup when the token is missing, and `rejected request: missing or invalid VIGIL token` when it does not match.
 
 ### Sync fails with "Device or resource busy" (EBUSY)
 
@@ -678,7 +684,7 @@ The Hub retries registration with exponential backoff (2s to 60s). Check:
 1. `vigil.server_url` in `config.hub.yaml` points to the correct Vigil Server HTTP address (e.g., `http://192.168.1.10:9080`).
 2. `vigil.token` matches a token generated in the Vigil UI "New Add-on" dialog. Tokens expire after 1 hour.
 3. The token must be bound to an add-on in the Vigil UI before the Hub can connect. If you see `"Token not yet bound"` errors, complete the registration form in the Vigil UI first.
-4. If the Hub starts without a token (`vigil.token: ""`), it runs in standalone mode and logs a warning.
+4. If the Hub starts without a token (`vigil.token: ""`), it runs in standalone mode and logs a warning. In that mode the routes that require `VIGIL_TOKEN` answer 401.
 
 ### Agent fails to start: "invalid cron expression"
 

@@ -72,8 +72,8 @@ This tool uses a two-tier architecture that sits below the Vigil server:
 
 1. **Agent** starts, discovers local drives via `/dev/disk/by-id/` + `smartctl`, registers with the Hub (`POST /api/agents/register`).
 2. **Hub** registers with the Vigil server, transmitting its UI manifest and opening a persistent WebSocket.
-3. User submits a job from the Vigil dashboard. The Hub routes the signed command to the target agent (`POST /api/execute`).
-4. Agent verifies the Ed25519 signature, dispatches the job to the appropriate orchestrator, and streams telemetry back to the Hub.
+3. User submits a job from the Vigil dashboard. The Hub routes the command to the target agent (`POST /api/execute`) with the hub PSK.
+4. Agent checks the PSK, dispatches the job to the appropriate orchestrator, and streams telemetry back to the Hub.
 5. Hub aggregates agent telemetry, evaluates notification triggers, and forwards everything upstream to Vigil.
 
 ### Dashboard
@@ -510,7 +510,7 @@ All configuration uses environment variables. Vigil-related variables use the `V
 | `BURNIN_CONFIG_FILE` | | no | Path to a JSON config file |
 | `VIGIL_URL` | `http://localhost:8080` | no | Vigil server URL |
 | `VIGIL_TOKEN` | | no | Bearer token for Vigil registration (from the Vigil "Add Add-on" dialog) |
-| `VIGIL_SERVER_PUBKEY` | | no | Base64-encoded Ed25519 public key for command signature verification (see [Getting the Server Public Key](#getting-the-server-public-key)) |
+| `VIGIL_SERVER_PUBKEY` | | no | Not used by the Hub |
 | `BURNIN_HUB_LISTEN` | `:9100` | no | Hub listen address |
 | `BURNIN_HUB_AGENT_PSK` | *(auto-generated)* | no | Pre-shared key for agent authentication. If not set, the Hub generates a random 32-byte key on first startup and persists it to `{data_dir}/hub.psk`. |
 | `BURNIN_HUB_DATA_DIR` | `/var/lib/vigil-hub` | no | Directory for persistent data (agent registry) |
@@ -528,7 +528,7 @@ All configuration uses environment variables. Vigil-related variables use the `V
 | `BURNIN_AGENT_ID` | | **yes** | Unique agent identifier |
 | `BURNIN_AGENT_LISTEN` | `:9200` | no | Agent REST API listen address |
 | `BURNIN_AGENT_ADVERTISE_ADDR` | | no | Address the Hub uses to reach this agent |
-| `BURNIN_AGENT_SERVER_PUBKEY` | | no | Path to Hub's Ed25519 public key for command signature verification |
+| `BURNIN_AGENT_SERVER_PUBKEY` | | no | Path to an Ed25519 public key; when set, `POST /api/execute` also requires a signature. Leave unset: the Vigil server's form actions do not sign |
 | `BURNIN_AGENT_SMART_POLL_INTERVAL` | `10s` | no | SMART polling interval (Go duration) |
 | `BURNIN_AGENT_TEMP_POLL_INTERVAL` | `10s` | no | Temperature polling interval (Go duration) |
 | `BURNIN_AGENT_LOG_DIR` | `/var/lib/vigil-agent/logs` | no | Directory for persistent per-job log files. Each job writes a Spearfoot-style log file (`burnin-{model}_{serial}_{timestamp}.log`) that can be reviewed after the job completes. Mount this as a Docker volume to persist logs across container restarts. |
@@ -539,17 +539,21 @@ All configuration uses environment variables. Vigil-related variables use the `V
 
 ### Hub Endpoints
 
+"Vigil token" = `Authorization: Bearer <VIGIL_TOKEN>`, which the Vigil server sends on its add-on proxy and form actions. A Hub without a token answers 401 on those routes.
+
 | Method | Path | Auth | Description |
 |--------|------|------|-------------|
 | `GET` | `/health` | none | Liveness check |
 | `POST` | `/api/agents/register` | PSK | Agent registration with drive inventory |
 | `GET` | `/api/agents` | none | List registered agents (used by Vigil proxy for UI) |
-| `POST` | `/api/execute` | PSK | Forward a signed command to an agent |
+| `POST` | `/api/execute` | Vigil token | Forward a command to an agent |
 | `GET` | `/api/agents/{id}/telemetry` | PSK | WebSocket: agent telemetry stream |
-| `GET` | `/api/deploy-info` | none | Returns Hub URL and PSK for the deploy wizard |
+| `GET` | `/api/deploy-info` | Vigil token | Returns Hub URL and PSK for the deploy wizard |
+| `POST` | `/api/rotate-psk` | Vigil token | Rotate the Hub PSK (body: `{"confirm":"ROTATE"}`) |
+| `DELETE` | `/api/agents/{id}` | Vigil token | Remove an agent from the registry |
 | `GET` | `/api/jobs/active` | none | Returns the latest progress state for all currently running jobs |
 | `GET` | `/api/jobs/history` | none | Fans out to all agents and returns completed job records |
-| `DELETE` | `/api/jobs/{id}` | none | Cancel a running job (forwarded to the owning agent) |
+| `DELETE` | `/api/jobs/{id}` | Vigil token | Cancel a running job (forwarded to the owning agent) |
 | `GET` | `/api/logs/history` | none | Returns stored log entries from the ring buffer (supports `?time_range=1h`) |
 | `GET` | `/api/chart/history` | none | Returns stored chart data points (supports `?component_id=...&time_range=6h`) |
 | `GET` | `/api/smart/deltas` | none | Returns the latest SMART attribute deltas for all active jobs |
@@ -559,8 +563,8 @@ All configuration uses environment variables. Vigil-related variables use the `V
 | Method | Path | Auth | Description |
 |--------|------|------|-------------|
 | `GET` | `/health` | none | Liveness check |
-| `POST` | `/api/execute` | Ed25519 signature | Receive and execute a signed command |
-| `DELETE` | `/api/jobs/{id}` | none | Abort a running job |
+| `POST` | `/api/execute` | PSK | Receive and execute a command (plus an Ed25519 signature check if `BURNIN_AGENT_SERVER_PUBKEY` is set) |
+| `DELETE` | `/api/jobs/{id}` | PSK | Abort a running job |
 
 ### Execute Payload
 
@@ -598,12 +602,26 @@ All configuration uses environment variables. Vigil-related variables use the `V
 | Layer | Mechanism |
 |-------|-----------|
 | **Vigil ↔ Hub** | Bearer token (`VIGIL_TOKEN`) over WebSocket |
-| **Hub ↔ Agent** | Pre-shared key (`BURNIN_HUB_AGENT_PSK`) via `Authorization: Bearer` header |
-| **Command integrity** | Ed25519 signature verification on execute payloads. The signature covers all fields except `signature` itself, re-marshaled deterministically. |
+| **Vigil → Hub (UI actions and proxy)** | The Hub routes that change state or return the PSK require `Authorization: Bearer <VIGIL_TOKEN>`. |
+| **Hub ↔ Agent** | Pre-shared key (`BURNIN_HUB_AGENT_PSK` on the Hub, `BURNIN_HUB_PSK` on the agent) via `Authorization: Bearer`, in both directions: the agent presents it to register and on its telemetry WebSocket; the Hub presents it on every call to the agent, and the agent requires it on `POST /api/execute` and `DELETE /api/jobs/{id}`. An agent without a PSK does not start. |
+| **Command integrity** | The Hub does not verify signatures. The agent verifies an Ed25519 `signature` field only if `BURNIN_AGENT_SERVER_PUBKEY` is set, and the Vigil server's form actions do not sign, so leave it unset or jobs from the UI are rejected. |
 | **Drive safety** | Every operation checks that the target device is not mounted and not part of an active ZFS pool before proceeding. Conflict detection prevents two jobs from targeting the same drive simultaneously. |
 | **Process isolation** | All subprocesses (`smartctl`, `badblocks`, `sgdisk`, `mkfs.ext4`) are launched with `Setpgid: true` and killed via process group `SIGKILL` on context cancellation. Arguments are passed as discrete `exec.Command` parameters -- never interpolated into shell strings. |
 
+### Every UI action returns 401
+
+401 from every UI action after regenerating or rotating the add-on token in Vigil: update `VIGIL_TOKEN` in the deployment (for example the CI variable that writes it) and redeploy the Hub. The Hub logs `no VIGIL token configured` at startup when the token is missing.
+
+### After «Rotate PSK»
+
+Rotating the hub PSK disconnects every agent: it can no longer register, stream telemetry, run or abort jobs until it
+is redeployed with the new `BURNIN_HUB_PSK`. Rotate only when no burn-in is running, then redeploy each agent (deploy
+the hub first, then the agents). If `BURNIN_HUB_AGENT_PSK` is set in the hub's environment it wins over the rotated
+value on the next restart: update it too.
+
 ### Getting the Server Public Key
+
+> Only needed if your Vigil server signs commands; its form actions do not today, so leave `BURNIN_AGENT_SERVER_PUBKEY` unset.
 
 The `VIGIL_SERVER_PUBKEY` (for the Hub) and `BURNIN_AGENT_SERVER_PUBKEY` (for the Agent) are used for Ed25519 command signature verification. These keys are generated by the Vigil server.
 

@@ -2,6 +2,7 @@ package hub
 
 import (
 	"crypto/rand"
+	"crypto/subtle"
 	"encoding/hex"
 	"encoding/json"
 	"fmt"
@@ -11,6 +12,7 @@ import (
 	"path/filepath"
 	"strings"
 	"sync"
+	"time"
 
 	"github.com/pineappledr/vigil-addons/shared/addonutil"
 )
@@ -22,6 +24,8 @@ type Server struct {
 	aggregator *Aggregator
 	pskMu      sync.RWMutex
 	psk        string
+	vigilToken string
+	rejectLog  *addonutil.LogLimiter
 	listen     string
 	dataDir    string
 	logger     *slog.Logger
@@ -29,16 +33,27 @@ type Server struct {
 }
 
 // NewServer creates the hub HTTP server with all routes registered.
-func NewServer(registry *AgentRegistry, aggregator *Aggregator, psk, listen, dataDir string, logger *slog.Logger) *Server {
+// vigilToken is the add-on registration token Vigil server presents on the
+// calls it makes for the UI.
+func NewServer(registry *AgentRegistry, aggregator *Aggregator, psk, vigilToken, listen, dataDir string, logger *slog.Logger) *Server {
 	s := &Server{
 		registry:   registry,
 		router:     NewCommandRouter(registry, logger),
 		aggregator: aggregator,
 		psk:        psk,
+		vigilToken: vigilToken,
+		rejectLog:  addonutil.NewLogLimiter(time.Minute),
 		listen:     listen,
 		dataDir:    dataDir,
 		logger:     logger,
 		mux:        http.NewServeMux(),
+	}
+	// The router and the aggregator read the PSK through the server so a
+	// rotation reaches the agent calls and the telemetry websocket.
+	s.router.psk = s.getPSK
+	aggregator.psk = s.getPSK
+	if vigilToken == "" {
+		logger.Error("no VIGIL token configured (VIGIL_TOKEN): the write routes (execute, rotate-psk, agent and job DELETE) and /api/deploy-info will answer 401")
 	}
 	s.routes()
 	return s
@@ -50,21 +65,24 @@ func (s *Server) Handler() http.Handler {
 }
 
 func (s *Server) routes() {
+	// Routes that change state or return a secret take the Vigil token;
+	// agent-facing routes take the PSK; read-only GETs stay open.
+	vigil := s.requireVigilToken
 	s.mux.HandleFunc("GET /health", s.handleHealth)
 	s.mux.HandleFunc("GET /api/agents", s.handleListAgents)
-	s.mux.HandleFunc("GET /api/deploy-info", s.handleDeployInfo)
+	s.mux.HandleFunc("GET /api/deploy-info", vigil(s.handleDeployInfo))
 	s.mux.HandleFunc("POST /api/agents/register", s.requirePSK(s.handleRegisterAgent))
-	s.mux.HandleFunc("DELETE /api/agents/{id}", s.handleDeleteAgent)
-	s.mux.HandleFunc("POST /api/execute", s.router.HandleExecute)
+	s.mux.HandleFunc("DELETE /api/agents/{id}", vigil(s.handleDeleteAgent))
+	s.mux.HandleFunc("POST /api/execute", vigil(s.router.HandleExecute))
 	s.mux.HandleFunc("GET /api/jobs/history", s.router.HandleJobHistory)
 	s.mux.HandleFunc("GET /api/jobs/{id}", s.router.HandleJobStatus)
-	s.mux.HandleFunc("DELETE /api/jobs/{id}", s.router.HandleCancelJob)
+	s.mux.HandleFunc("DELETE /api/jobs/{id}", vigil(s.router.HandleCancelJob))
 	s.mux.HandleFunc("GET /api/logs/history", s.handleLogHistory)
 	s.mux.HandleFunc("GET /api/chart/history", s.handleChartHistory)
 	s.mux.HandleFunc("GET /api/jobs/active", s.handleActiveJobs)
 	s.mux.HandleFunc("GET /api/smart/deltas", s.handleSmartDeltas)
 	s.mux.HandleFunc("GET /api/agents/{id}/telemetry", s.aggregator.HandleAgentTelemetry)
-	s.mux.HandleFunc("POST /api/rotate-psk", s.handleRotatePSK)
+	s.mux.HandleFunc("POST /api/rotate-psk", vigil(s.handleRotatePSK))
 }
 
 // getPSK returns the current PSK under the read lock.
@@ -83,11 +101,32 @@ func (s *Server) requirePSK(next http.HandlerFunc) http.HandlerFunc {
 			return
 		}
 		token := strings.TrimPrefix(auth, "Bearer ")
-		if token != s.getPSK() {
+		if subtle.ConstantTimeCompare([]byte(token), []byte(s.getPSK())) != 1 {
 			addonutil.WriteJSON(w, http.StatusForbidden, addonutil.ErrorResponse{Error: "invalid pre-shared key"})
 			return
 		}
 		next(w, r)
+	}
+}
+
+// requireVigilToken gates the routes Vigil server calls on behalf of a
+// logged-in user (form actions and the add-on proxy) on the add-on
+// registration token, which Vigil server sends as Authorization: Bearer.
+// With no token configured there is nothing to check against, so the
+// routes stay closed rather than open.
+func (s *Server) requireVigilToken(next http.HandlerFunc) http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
+		presented, ok := strings.CutPrefix(r.Header.Get("Authorization"), "Bearer ")
+		switch {
+		case s.vigilToken == "":
+			s.rejectLog.Warn(s.logger, "rejected request: no VIGIL token configured on this hub", "path", r.URL.Path, "remote_addr", r.RemoteAddr)
+		case !ok || subtle.ConstantTimeCompare([]byte(presented), []byte(s.vigilToken)) != 1:
+			s.rejectLog.Warn(s.logger, "rejected request: missing or invalid VIGIL token", "path", r.URL.Path, "remote_addr", r.RemoteAddr)
+		default:
+			next(w, r)
+			return
+		}
+		addonutil.WriteJSON(w, http.StatusUnauthorized, addonutil.ErrorResponse{Error: "unauthorized"})
 	}
 }
 

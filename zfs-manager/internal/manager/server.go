@@ -3,6 +3,7 @@ package manager
 import (
 	"bytes"
 	"context"
+	"crypto/subtle"
 	"encoding/json"
 	"fmt"
 	"io"
@@ -27,6 +28,7 @@ type Server struct {
 	logger     *slog.Logger
 	pskMu      sync.RWMutex
 	psk        string
+	rejectLog  *addonutil.LogLimiter
 }
 
 // NewServer creates the manager HTTP server.
@@ -38,6 +40,7 @@ func NewServer(cfg *config.ManagerConfig, registry *Registry, aggregator *Aggreg
 		mux:        http.NewServeMux(),
 		logger:     logger,
 		psk:        psk,
+		rejectLog:  addonutil.NewLogLimiter(time.Minute),
 	}
 	s.routes()
 	return s
@@ -59,7 +62,7 @@ func (s *Server) requirePSK(next http.HandlerFunc) http.HandlerFunc {
 			addonutil.WriteJSON(w, http.StatusUnauthorized, map[string]string{"error": "missing authorization header"})
 			return
 		}
-		if strings.TrimPrefix(auth, "Bearer ") != s.getPSK() {
+		if subtle.ConstantTimeCompare([]byte(strings.TrimPrefix(auth, "Bearer ")), []byte(s.getPSK())) != 1 {
 			addonutil.WriteJSON(w, http.StatusForbidden, map[string]string{"error": "invalid pre-shared key"})
 			return
 		}
@@ -68,23 +71,26 @@ func (s *Server) requirePSK(next http.HandlerFunc) http.HandlerFunc {
 }
 
 // requireAddonToken gates requests on the registration token shared with
-// vigil-core. Vigil-core attaches the token via ProxyAddonRequest; without
-// this gate any host with network access to the manager could issue writes
-// directly. Falls open when no token is configured (standalone mode) so
-// local tooling against an unconnected manager still works.
+// vigil-core. Vigil-core attaches the token on its add-on proxy and form
+// actions; without this gate any host with network access to the manager
+// could issue writes directly. With no token configured (standalone mode)
+// there is nothing to check against, so the routes stay closed.
 func (s *Server) requireAddonToken(next http.HandlerFunc) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		expected := s.cfg.Vigil.Token
-		if expected == "" {
-			next(w, r)
-			return
-		}
 		auth := r.Header.Get("Authorization")
-		if !strings.HasPrefix(auth, "Bearer ") {
+		if expected == "" {
+			s.rejectLog.Warn(s.logger, "rejected request: no VIGIL token configured on this manager", "path", r.URL.Path, "remote_addr", r.RemoteAddr)
 			addonutil.WriteJSON(w, http.StatusUnauthorized, map[string]string{"error": "missing authorization header"})
 			return
 		}
-		if strings.TrimPrefix(auth, "Bearer ") != expected {
+		if !strings.HasPrefix(auth, "Bearer ") {
+			s.rejectLog.Warn(s.logger, "rejected request: missing VIGIL token", "path", r.URL.Path, "remote_addr", r.RemoteAddr)
+			addonutil.WriteJSON(w, http.StatusUnauthorized, map[string]string{"error": "missing authorization header"})
+			return
+		}
+		if subtle.ConstantTimeCompare([]byte(strings.TrimPrefix(auth, "Bearer ")), []byte(expected)) != 1 {
+			s.rejectLog.Warn(s.logger, "rejected request: invalid VIGIL token", "path", r.URL.Path, "remote_addr", r.RemoteAddr)
 			addonutil.WriteJSON(w, http.StatusForbidden, map[string]string{"error": "invalid addon token"})
 			return
 		}
@@ -93,12 +99,11 @@ func (s *Server) requireAddonToken(next http.HandlerFunc) http.HandlerFunc {
 }
 
 func (s *Server) routes() {
-	// Public endpoints: /health for liveness; /api/deploy-info hands the
-	// hub_psk to a newly installed agent during first-run registration
-	// (bootstrap trust relies on the operator pasting the endpoint into the
-	// agent config — no secret to check yet).
+	// Public endpoint: /health for liveness. /api/deploy-info returns the
+	// hub_psk for the deploy wizard's prefill, which Vigil server fetches
+	// through its proxy, so it takes the add-on token like the routes below.
 	s.mux.HandleFunc("GET /health", s.handleHealth)
-	s.mux.HandleFunc("GET /api/deploy-info", s.handleDeployInfo)
+	s.mux.HandleFunc("GET /api/deploy-info", s.requireAddonToken(s.handleDeployInfo))
 
 	// Agent-facing endpoints gated on the hub_psk (manager↔agent shared
 	// secret). These never carry the vigil-core addon token because agents

@@ -48,13 +48,16 @@ func TestSetCacheValuesWaitsForWriteLock(t *testing.T) {
 	}
 }
 
-// All keys or none: a failing key must roll back the keys written before it.
+// All keys or none: a failure on any key must roll back the keys written
+// before it. The trigger rejects every insert after the first, so the failure
+// point is independent of map iteration order.
 func TestSetCacheValuesIsAtomic(t *testing.T) {
 	d, _ := openTemp(t)
-	if _, err := d.Exec(`CREATE TRIGGER boom BEFORE INSERT ON config_cache WHEN NEW.key = 'bad' BEGIN SELECT RAISE(ABORT,'boom'); END`); err != nil {
+	if _, err := d.Exec(`CREATE TRIGGER boom BEFORE INSERT ON config_cache
+		WHEN (SELECT count(*) FROM config_cache) >= 1 BEGIN SELECT RAISE(ABORT,'boom'); END`); err != nil {
 		t.Fatal(err)
 	}
-	if err := SetCacheValues(d, map[string]string{"good": "1", "bad": "2"}); err == nil {
+	if err := SetCacheValues(d, map[string]string{"a": "1", "b": "2", "c": "3"}); err == nil {
 		t.Fatal("expected error")
 	}
 	got, _ := GetAllCacheValues(d)

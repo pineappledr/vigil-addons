@@ -97,7 +97,9 @@ func (s *Scheduler) Stop() context.Context {
 // Reschedule stops the current cron runner, creates a fresh one, and re-registers
 // all jobs using the current values in s.cfg. Call this after updating s.cfg fields.
 func (s *Scheduler) Reschedule(ctx context.Context) error {
-	<-s.cron.Stop().Done()
+	// Do not wait for the old runner's jobs: they may be queued on jobSem for
+	// hours, and jobSem already serializes them against the new runner's jobs.
+	s.cron.Stop()
 	s.cron = cron.New(cron.WithSeconds(), cron.WithLocation(time.Local))
 	return s.Start(ctx)
 }
@@ -126,7 +128,9 @@ func (s *Scheduler) runScheduled(ctx context.Context, name string, fn func(*Pipe
 	case <-timer.C:
 		msg := name + " skipped: previous scheduled job still running after " + s.lockWait.String()
 		s.logger.Warn(msg)
-		if s.emitter != nil {
+		// status_refresh is read-only and re-runs on its own: log only, so the
+		// owner is notified only for jobs he may have to act on.
+		if s.emitter != nil && name != "status_refresh" {
 			s.emitter.EmitEvent("job_skipped", "warning", "⚠️ "+msg)
 		}
 		return

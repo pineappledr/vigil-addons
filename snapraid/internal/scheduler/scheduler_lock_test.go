@@ -7,6 +7,8 @@ import (
 	"sync"
 	"testing"
 	"time"
+
+	"github.com/pineappledr/vigil-addons/snapraid/internal/config"
 )
 
 type recEmitter struct {
@@ -78,5 +80,50 @@ func TestRunScheduledSkipsAfterBoundAndEmits(t *testing.T) {
 	defer em.mu.Unlock()
 	if len(em.events) != 1 || em.events[0] != "job_skipped/warning" {
 		t.Fatalf("events = %v, want [job_skipped/warning]", em.events)
+	}
+}
+
+// status_refresh is read-only and re-runs on its own: skipping it logs only.
+func TestRunScheduledSkippedStatusDoesNotEmit(t *testing.T) {
+	em := &recEmitter{}
+	s := newTestScheduler(em)
+	s.lockWait = 30 * time.Millisecond
+	release := make(chan struct{})
+	started := make(chan struct{})
+	go s.runScheduled(context.Background(), "maintenance", func(*Pipeline, context.Context) {
+		close(started)
+		<-release
+	})
+	<-started
+	s.runScheduled(context.Background(), "status_refresh", func(*Pipeline, context.Context) {})
+	close(release)
+	em.mu.Lock()
+	defer em.mu.Unlock()
+	if len(em.events) != 0 {
+		t.Fatalf("status_refresh skip emitted %v, want none", em.events)
+	}
+}
+
+// Reschedule must not wait for jobs queued on the semaphore (could be hours).
+func TestRescheduleDoesNotBlockOnRunningJobs(t *testing.T) {
+	s := newTestScheduler(nil)
+	s.cfg = &config.AgentConfig{}
+	release := make(chan struct{})
+	defer close(release)
+	if _, err := s.cron.AddFunc("@every 1s", func() { <-release }); err != nil {
+		t.Fatal(err)
+	}
+	s.cron.Start()
+	time.Sleep(1300 * time.Millisecond)
+
+	done := make(chan error, 1)
+	go func() { done <- s.Reschedule(context.Background()) }()
+	select {
+	case err := <-done:
+		if err != nil {
+			t.Fatal(err)
+		}
+	case <-time.After(2 * time.Second):
+		t.Fatal("Reschedule blocked on a running job")
 	}
 }

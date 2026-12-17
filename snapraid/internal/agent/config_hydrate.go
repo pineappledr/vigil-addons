@@ -26,6 +26,12 @@ func HydrateConfigFromCache(db *sql.DB, cfg *config.AgentConfig, logger *slog.Lo
 
 	applied := 0
 	for key, value := range cached {
+		if cronKeys[key] {
+			if err := config.ValidateCron(key, value); err != nil {
+				logger.Warn("config hydration: invalid cached cron ignored", "key", key, "error", err)
+				continue
+			}
+		}
 		if applyCacheValue(cfg, key, value) {
 			logger.Info("config hydration: applied cached value", "key", key, "value", value)
 			applied++
@@ -36,6 +42,9 @@ func HydrateConfigFromCache(db *sql.DB, cfg *config.AgentConfig, logger *slog.Lo
 	logger.Info("config hydration complete", "applied", applied, "total_cached", len(cached))
 	return nil
 }
+
+// cronKeys are the cache keys holding cron expressions.
+var cronKeys = map[string]bool{"maintenance_cron": true, "scrub_cron": true, "status_cron": true}
 
 // applyCacheValue maps a single cache key to the corresponding AgentConfig
 // field. Returns true if the key was recognised and applied.

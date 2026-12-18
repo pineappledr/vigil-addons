@@ -436,8 +436,8 @@ func FormatStatusSummary(s *engine.StatusReport) string {
 		fmt.Fprintf(&b, "The oldest block was scrubbed %d days ago, the median %d, the newest %d.\n", oldest, median, newest)
 	}
 
-	if s.UnsyncedBlocks > 0 {
-		fmt.Fprintf(&b, "%d block(s) not yet synced.\n", s.UnsyncedBlocks)
+	if s.SyncInProgress {
+		fmt.Fprintf(&b, "A sync is in progress at %d%%.\n", s.SyncProgress)
 	} else {
 		b.WriteString("No sync is in progress.\n")
 	}

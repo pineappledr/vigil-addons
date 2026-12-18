@@ -1,0 +1,39 @@
+Loading state from /arr/c/snapraid.content...
+Loaded state in 0 seconds
+Using 0 MiB of memory for the file-system.
+SnapRAID status report:
+
+   Files Fragmented Excess  Wasted  Used    Free  Use Name
+            Files  Fragments  GB      GB      GB
+       9       1       1     0.0       0       0   0% d1
+      13       0       0     0.0       0       0  32% d2
+      10       0       0     0.0       0       0   0% d3
+ --------------------------------------------------------------------------
+      32       1       1     0.0       0       2  11%
+
+
+100%|*                                                                     
+    |*                                                                     
+    |*                                                                     
+    |*                                                                     
+    |*                                                                     
+    |*                                                                     
+    |*                                                                     
+ 50%|*                                                                     
+    |*                                                                     
+    |*                                                                     
+    |*                                                                     
+    |*                                                                     
+    |*                                                                     
+    |*                                                                     
+  0%|*_____________________________________________________________________
+     0                    days ago of the last scrub/sync                 0
+
+The oldest block was scrubbed 0 days ago, the median 0, the newest 0.
+
+No sync is in progress.
+The full array was scrubbed at least one time.
+No file has a zero sub-second timestamp.
+No rehash is in progress or needed.
+No error detected.
+rc=0

@@ -39,6 +39,8 @@ func parseDiff(output string) *DiffReport {
 				r.Moved = count
 			case "copied":
 				r.Copied = count
+			case "relocated":
+				r.Relocated = count
 			case "restored":
 				r.Restored = count
 			}
@@ -52,7 +54,7 @@ func parseDiff(output string) *DiffReport {
 	}
 
 	r.HasChanges = r.Added > 0 || r.Removed > 0 || r.Updated > 0 ||
-		r.Moved > 0 || r.Copied > 0 || r.Restored > 0
+		r.Moved > 0 || r.Copied > 0 || r.Relocated > 0 || r.Restored > 0
 
 	return r
 }

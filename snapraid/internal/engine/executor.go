@@ -70,7 +70,7 @@ func (e *Engine) Version() string {
 	if err != nil {
 		return ""
 	}
-	// Output is typically "snapraid v12.3\n" — trim and return.
+	// e.g. "snapraid v12.4 by ..." (Debian builds say "vnone") or "SnapRAID CLI v15.2 by ...".
 	s := strings.TrimSpace(string(out))
 	// Take only the first line.
 	if i := strings.IndexByte(s, '\n'); i >= 0 {

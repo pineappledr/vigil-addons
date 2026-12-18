@@ -8,9 +8,11 @@ type StatusReport struct {
 	Fragmented       int              `json:"fragmented"`
 	ExcessFragments  int              `json:"excess_fragments"`
 	FileSize         uint64           `json:"file_size"`
-	ParitySize       uint64           `json:"parity_size"`
+	ParitySize       uint64           `json:"parity_size"` // not printed by snapraid status: always 0
 	WastedSpace      uint64           `json:"wasted_space"`
-	UnsyncedBlocks   int              `json:"unsynced_blocks"`
+	UnsyncedBlocks   int              `json:"unsynced_blocks"` // not printed by snapraid status: always 0
+	SyncInProgress   bool             `json:"sync_in_progress"`
+	SyncProgress     int              `json:"sync_progress"` // % done when SyncInProgress
 	UnscrubbedPercent float64         `json:"unscrubbed_percent"`
 	BadBlocks        int              `json:"bad_blocks"`
 	ScrubAge         ScrubAgeReport   `json:"scrub_age"`
@@ -39,6 +41,7 @@ type DiffReport struct {
 	Updated     int         `json:"updated"`
 	Moved       int         `json:"moved"`
 	Copied      int         `json:"copied"`
+	Relocated   int         `json:"relocated"` // snapraid 14+: moved to a new path or disk with a new inode
 	Restored    int         `json:"restored"`
 	HasChanges  bool        `json:"has_changes"`
 	FileDetails []DiffEntry `json:"file_details,omitempty"`
@@ -54,6 +57,7 @@ type DiffEntry struct {
 type SmartReport struct {
 	Disks                  []SmartDisk `json:"disks"`
 	OverallFailProbability float64     `json:"overall_fail_probability"`
+	Unparsed               []string    `json:"unparsed,omitempty"` // table rows in an unexpected layout
 	Output                 string      `json:"output,omitempty"`
 }
 
@@ -66,7 +70,8 @@ type SmartDisk struct {
 	ErrorCount         int     `json:"error_count"`
 	FailureProbability float64 `json:"failure_probability"`
 	Size               uint64  `json:"size"`
-	Status             string  `json:"status"`
+	WearLevel          int     `json:"wear_level"` // percent, snapraid 15+; -1 when not reported
+	Status             string  `json:"status"`      // OK, FAIL, PREFAIL, SSD or n/a (no data)
 }
 
 // SyncReport holds the result of `snapraid sync`.

@@ -1,0 +1,14 @@
+SnapRAID SMART report:
+
+   Temp  Power   Error   FP Wear Size
+      C OnDays   Count     Level   TB  Serial     Device    Disk
+ -----------------------------------------------------------------------
+     36   1500       -  27%    - 12.0  WD-AAA111  /dev/sdb  d1
+     41    900 PREFAIL  62%    -  8.0  ZA-BBB222  /dev/sdc  d2
+     38   2100       3   9%    - 14.0  ZL-CCC333  /dev/sdd  parity
+     30    400       -  SSD   7%  0.5  S4-DDD444  /dev/sda  -
+
+The FP column is the estimated probability (in percentage) that the disk
+is going to fail in the next year.
+
+Probability that at least one disk is going to fail in the next year is 72%.

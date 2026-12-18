@@ -13,9 +13,13 @@ func (e *Engine) Diff(ctx context.Context) (*DiffReport, error) {
 		return nil, fmt.Errorf("diff: %w", err)
 	}
 
+	return diffReport(result), nil
+}
+
+func diffReport(result *commandResult) *DiffReport {
 	report := parseDiff(result.Stdout)
 	report.Output = result.CombinedOutput()
-	return report, nil
+	return report
 }
 
 func parseDiff(output string) *DiffReport {

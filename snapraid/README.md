@@ -673,9 +673,15 @@ The `.content` file is bind-mounted directly into the container. SnapRAID writes
 
 **Fix:** Mount the parent **directory** instead of the file. See the [Docker Volume Mounts](#%EF%B8%8F-critical-docker-volume-mounts-for-content-files) section above.
 
-### Sync fails with "You cannot modify files during a sync"
+### Sync fails with "You cannot modify files during a sync" (or "data disk")
 
-Something wrote to the array while sync was reading it, typically a media manager (Sonarr, Radarr) importing an episode and writing its `.nfo`/`.xml`/artwork. snapraid still saves the sync for every other file and exits 1 with only `file errors`. The agent waits 5 minutes and runs sync once more, holding the engine lock (Abort works during the wait). It does not retry if there were `io errors` or `data errors`, or if the file errors came without that warning (for example a file it cannot open). This matches the output of snapraid 12.x; with 13+ (different wording) the retry does not fire. If the second run also fails, the job is reported as failed as before: move the maintenance schedule away from your import times, or exclude the metadata files in `snapraid.conf`.
+Something wrote to the array while sync was reading it, typically a media manager (Sonarr, Radarr) importing or upgrading an episode and writing its `.nfo`/`.xml`/artwork. snapraid prints `You cannot modify files during a sync` when a file changed, or `Missing file '…'` followed by `You cannot modify data disk during a sync` when a file was deleted or renamed. It still saves the sync for every other file and exits 1 with only `file errors`.
+
+- **Retry:** the agent waits 5 minutes and runs sync once more, holding the engine lock (Abort works during the wait).
+- **No retry** if there were `io errors` or `data errors`, if the file errors came without one of those warnings (for example a file it cannot open), if snapraid stopped early, or if more than **100** distinct files went missing mid-read. Matches snapraid 12.x output.
+- **Diff gate:** before the second run of a scheduled maintenance it runs `snapraid diff` and applies the same thresholds as the first (`max_deleted`, `max_updated`, `add_del_ratio`), so files deleted meanwhile are not synced away ungated. If the gate refuses, the sync step fails with the gate's reason in its output. A manual sync, which has no gate, retries without it.
+
+If the second run also fails, the job is reported as failed as before: move the maintenance schedule away from your import times, or exclude the metadata files in `snapraid.conf`.
 
 ### Hub cannot connect to Vigil Server
 

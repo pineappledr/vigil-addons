@@ -62,8 +62,8 @@ func (e *Engine) CollectDiskStorage() ([]DiskStorageInfo, error) {
 	return result, nil
 }
 
-// parseDiskEntries reads a snapraid.conf and extracts "disk" lines.
-// Each line looks like: "disk disk01 /media/tank/disk01"
+// parseDiskEntries reads a snapraid.conf and extracts its data disks.
+// Each line looks like "data d1 /media/tank/disk01" or the older "disk d1 ...".
 func parseDiskEntries(configFile string) ([]diskConfigEntry, error) {
 	f, err := os.Open(configFile)
 	if err != nil {
@@ -80,7 +80,7 @@ func parseDiskEntries(configFile string) ([]diskConfigEntry, error) {
 		}
 
 		fields := strings.Fields(line)
-		if len(fields) < 3 || fields[0] != "disk" {
+		if len(fields) < 3 || (fields[0] != "data" && fields[0] != "disk") {
 			continue
 		}
 

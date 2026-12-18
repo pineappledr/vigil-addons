@@ -41,19 +41,25 @@ If no `vigil.token` is configured, the Hub runs in standalone mode without upstr
 
 Each host running a SnapRAID Agent must have:
 
-1. **SnapRAID installed** — The Agent wraps the `snapraid` binary. Install it via your package manager or from [snapraid.it](https://www.snapraid.it):
+1. **SnapRAID installed** — The Agent wraps the `snapraid` binary and reads its output; it is tested on 12.4 and 15.2 (13 and 14 are expected to work but untested). Install it via your package manager or from [snapraid.it](https://www.snapraid.it):
    ```bash
-   # Debian/Ubuntu
+   # Debian/Ubuntu (Debian 13 ships 12.4)
    apt install snapraid
+
+   # Latest release: upstream publishes a .deb for amd64 with every release
+   curl -LO https://github.com/amadvance/snapraid/releases/download/v15.2/snapraid_15.2-1_amd64.deb
+   sha256sum snapraid_15.2-1_amd64.deb   # compare with the digest shown on the release page
+   sudo apt install ./snapraid_15.2-1_amd64.deb
 
    # Arch
    pacman -S snapraid
 
-   # From source
-   wget https://github.com/amadvance/snapraid/releases/download/v12.3/snapraid-12.3.tar.gz
-   tar xzf snapraid-12.3.tar.gz && cd snapraid-12.3
+   # From source (any architecture; the .deb above is amd64 only)
+   curl -LO https://github.com/amadvance/snapraid/releases/download/v15.2/snapraid-15.2.tar.gz
+   tar xzf snapraid-15.2.tar.gz && cd snapraid-15.2
    ./configure && make && sudo make install
    ```
+   The Docker image does not include snapraid: mount the host's binary (`/usr/bin/snapraid:/usr/bin/snapraid:ro`).
 
 2. **A valid `snapraid.conf`** — The Agent reads this file to discover content and parity file paths. It must be configured and working before deploying the Agent. Test with `snapraid status` first.
 
@@ -175,6 +181,7 @@ services:
       - agent-data:/var/lib/vigil-snapraid-agent
       - /dev:/dev:ro
       - /etc/snapraid.conf:/etc/snapraid.conf:ro
+      - /usr/bin/snapraid:/usr/bin/snapraid:ro   # the host's snapraid; the image has none
       # Content file directory — mount the DIRECTORY, not the file (see warning above):
       # - /var/snapraid:/var/snapraid
       # Parity disks — read-write (written by sync):
@@ -567,7 +574,7 @@ curl -sf https://hc-ping.com/YOUR-UUID-HERE
 Before any automated sync, four gates must pass:
 
 0. **Config Files Gate** — Validates that all content and parity files referenced in the snapraid configuration exist and are non-empty.
-1. **SMART Gate** — Aborts if any disk reports `FAIL`/`PREFAIL` or exceeds the failure probability threshold.
+1. **SMART Gate** — Aborts if any disk reports `FAIL`/`PREFAIL` or exceeds the failure probability threshold (`smart_fail_probability`, default 50 %). Disks without SMART data (for example virtual disks in a VM) report `n/a` and never trip it. Disks outside the array (Disk column `-` in `snapraid smart`, such as the boot disk) are ignored by the gate; the hub still alerts on them.
 2. **Diff Threshold Gate** — Aborts if deleted or updated files exceed configured limits. The `add_del_ratio` can override a deletion breach.
 3. **Concurrency Lock** — Ensures no other SnapRAID operation is running.
 
@@ -678,7 +685,7 @@ The `.content` file is bind-mounted directly into the container. SnapRAID writes
 Something wrote to the array while sync was reading it, typically a media manager (Sonarr, Radarr) importing or upgrading an episode and writing its `.nfo`/`.xml`/artwork. snapraid prints `You cannot modify files during a sync` when a file changed, or `Missing file '…'` followed by `You cannot modify data disk during a sync` when a file was deleted or renamed. It still saves the sync for every other file and exits 1 with only `file errors`.
 
 - **Retry:** the agent waits 5 minutes and runs sync once more, holding the engine lock (Abort works during the wait).
-- **No retry** if there were `io errors` or `data errors`, if the file errors came without one of those warnings (for example a file it cannot open), if snapraid stopped early, or if more than **100** distinct files went missing mid-read. Matches snapraid 12.x output.
+- **No retry** if there were `io errors` or `data errors`, if the file errors came without one of those warnings (for example a file it cannot open), if snapraid stopped early, or if more than **100** distinct files went missing mid-read. Matches the output of snapraid 12.x to 15.x (15.x calls them `soft errors` and says `You cannot modify files while running`).
 - **Diff gate:** before the second run of a scheduled maintenance it runs `snapraid diff` and applies the same thresholds as the first (`max_deleted`, `max_updated`, `add_del_ratio`), so files deleted meanwhile are not synced away ungated. If the gate refuses, the sync step fails with the gate's reason in its output. A manual sync, which has no gate, retries without it.
 
 If the second run also fails, the job is reported as failed as before: move the maintenance schedule away from your import times, or exclude the metadata files in `snapraid.conf`.

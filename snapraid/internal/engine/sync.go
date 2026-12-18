@@ -9,14 +9,17 @@ import (
 	"time"
 )
 
-// snapraid 12.x says a file changed while sync read it ("files") or vanished from a
-// data disk, e.g. renamed or replaced by a media manager ("data disk", after a
-// "Missing file" line).
-const (
-	modifiedDuringSync = "You cannot modify files during a sync"
-	deletedDuringSync  = "You cannot modify data disk during a sync"
-	missingFileLine    = "Missing file '"
-)
+// snapraid warns that a file changed while sync read it or vanished from a data
+// disk, e.g. renamed or replaced by a media manager (after a "Missing file" line).
+// 12.x says "files during a sync" or "data disk during a sync"; 15.x says "files
+// while running" for both.
+var modifiedWarnings = []string{
+	"You cannot modify files during a sync",
+	"You cannot modify data disk during a sync",
+	"You cannot modify files while running",
+}
+
+const missingFileLine = "Missing file '"
 
 // maxMissingForRetry caps how many distinct files may vanish while sync reads them
 // for it to be retried on its own; a bigger loss stays a failure for a person to look
@@ -32,18 +35,19 @@ var syncRetryDelay = 5 * time.Minute
 // fatalStop matches snapraid's "Stopping ..." lines, printed when sync gives up early.
 var fatalStop = regexp.MustCompile(`(?m)^Stopping `)
 
-// syncErrorCount matches snapraid's closing counters, e.g. "       2 file errors".
-var syncErrorCount = regexp.MustCompile(`(?m)^\s*(\d+) (file|io|data) errors\s*$`)
+// syncErrorCount matches snapraid's closing counters, e.g. "       2 file errors"
+// (12.x) or "       2 soft errors" (15.x).
+var syncErrorCount = regexp.MustCompile(`(?m)^\s*(\d+) (file|soft|io|data) errors\s*$`)
 
 // onlyFileErrors reports whether a sync failed only because files changed or
 // vanished while it read them: one of snapraid's "during a sync" warnings, file
-// errors > 0, no io or data errors, and at most maxMissingForRetry files gone.
+// (or soft) errors > 0, no io or data errors, and at most maxMissingForRetry files gone.
 // snapraid still saves the sync for every other file and its own advice is to run
 // it again. Anything else (a file it cannot open, disk errors, output without the
-// counters) is left alone so it stays visible. Matches snapraid 12.x output; other
-// wording simply never triggers the retry.
+// counters) is left alone so it stays visible. Matches snapraid 12.x to 15.x output;
+// other wording simply never triggers the retry.
 func onlyFileErrors(output string) bool {
-	if !strings.Contains(output, modifiedDuringSync) && !strings.Contains(output, deletedDuringSync) {
+	if !containsAny(output, modifiedWarnings) {
 		return false
 	}
 	if missingFiles(output) > maxMissingForRetry || fatalStop.MatchString(output) {
@@ -52,7 +56,11 @@ func onlyFileErrors(output string) bool {
 	counts := map[string]int{}
 	for _, m := range syncErrorCount.FindAllStringSubmatch(output, -1) {
 		n, _ := strconv.Atoi(m[1])
-		counts[m[2]] = n
+		kind := m[2]
+		if kind == "soft" {
+			kind = "file"
+		}
+		counts[kind] = n
 	}
 	_, seen := counts["file"]
 	return seen && counts["file"] > 0 && counts["io"] == 0 && counts["data"] == 0
@@ -137,7 +145,7 @@ func (e *Engine) Sync(ctx context.Context, opts SyncOptions, progress chan<- int
 	var changed []string
 	for _, line := range strings.Split(first.Output, "\n") {
 		l := strings.TrimSpace(line)
-		repeat := len(changed) > 0 && changed[len(changed)-1] == l // 12.x prints missing paths twice
+		repeat := len(changed) > 0 && changed[len(changed)-1] == l // snapraid repeats missing paths
 		if (strings.HasPrefix(l, "Unexpected ") || strings.HasPrefix(l, missingFileLine)) &&
 			!repeat && len(changed) < 20 {
 			changed = append(changed, l)
@@ -152,7 +160,7 @@ func (e *Engine) Sync(ctx context.Context, opts SyncOptions, progress chan<- int
 }
 
 // missingFiles counts the distinct paths in snapraid's "Missing file '<path>'." lines
-// (12.x prints each one twice).
+// (12.x prints each one twice per block, 15.x once).
 func missingFiles(output string) int {
 	seen := map[string]struct{}{}
 	for _, line := range strings.Split(output, "\n") {
@@ -162,4 +170,13 @@ func missingFiles(output string) int {
 		}
 	}
 	return len(seen)
+}
+
+func containsAny(s string, subs []string) bool {
+	for _, sub := range subs {
+		if strings.Contains(s, sub) {
+			return true
+		}
+	}
+	return false
 }

@@ -1,0 +1,39 @@
+SnapRAID SMART report:
+
+   Temp  Power   Error   FP Size
+      C OnDays   Count        TB  Serial  Device    Disk
+ -----------------------------------------------------------------------
+      0      -       -    - 12.0  -  /dev/sdh  d1
+      0      -       -    - 14.0  -  /dev/sdk  d2
+      0      -       -    -  8.0  -  /dev/sdg  d3
+      0      -       -    - 10.0  -  /dev/sdd  d4
+      0      -       -    -  8.0  -  /dev/sde  d5
+      0      -       -    -  8.0  -  /dev/sdb  d6
+      0      -       -    - 14.0  -  /dev/sdf  d7
+      0      -       -    -  4.0  -  /dev/sdc  d8
+      0      -       -    - 18.0  -  /dev/sdi  parity
+      0      -       -    - 18.0  -  /dev/sdj  2-parity
+      0      -       -    -  1.0  -  /dev/sdl  -
+      0      -       -  SSD  0.1  -  /dev/sda  -
+
+The FP column is the estimated probability (in percentage) that the disk
+is going to fail in the next year.
+
+Probability that at least one disk is going to fail in the next year is 0%.
+
+Probability of data loss in the next year for different parity and
+combined scrub and repair time:
+
+  Parity  1 Week                1 Month             3 Months
+ -----------------------------------------------------------------------
+     1     0.00000000000000%      0.00000000000000%     0.00000000000000%
+     2     0.00000000000000%      0.00000000000000%     0.00000000000000%
+     3     0.00000000000000%      0.00000000000000%     0.00000000000000%
+     4     0.00000000000000%      0.00000000000000%     0.00000000000000%
+     5     0.00000000000000%      0.00000000000000%     0.00000000000000%
+     6     0.00000000000000%      0.00000000000000%     0.00000000000000%
+
+These values are the probabilities that in the next year you'll have a
+sequence of failures that the parity WON'T be able to recover, assuming
+that you regularly scrub, and in case repair, the array in the specified
+time.

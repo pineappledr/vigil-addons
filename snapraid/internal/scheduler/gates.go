@@ -30,9 +30,12 @@ func CheckConfigFiles(eng *engine.Engine) GateResult {
 
 // CheckSMART evaluates the SmartReport against configured thresholds (Gate 1).
 // Returns a failed GateResult if any disk reports FAIL/PREFAIL or exceeds the
-// configured failure probability threshold.
+// configured failure probability threshold. Disks outside the array are ignored.
 func CheckSMART(report *engine.SmartReport, thresholds config.Thresholds) GateResult {
 	for _, d := range report.Disks {
+		if d.DiskName == "-" {
+			continue // not in the array (e.g. the boot disk): it must not stop parity work
+		}
 		status := strings.ToUpper(d.Status)
 		if status == "FAIL" || status == "PREFAIL" {
 			return GateResult{

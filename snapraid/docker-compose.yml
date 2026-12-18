@@ -70,6 +70,7 @@ services:
       - agent-data:/var/lib/vigil-snapraid-agent
       - /dev:/dev:ro
       - /etc/snapraid.conf:/etc/snapraid.conf:ro
+      - /usr/bin/snapraid:/usr/bin/snapraid:ro   # the host's snapraid; the image has none
 
       # ─── Content file directory — mount the DIRECTORY, never the file ───
       # ─── (direct file mounts cause EBUSY on rename during sync/scrub) ───

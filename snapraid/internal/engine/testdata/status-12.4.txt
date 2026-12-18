@@ -1,0 +1,43 @@
+Self test...
+Loading state from /var/snapraid/snapraid.content...
+Using 2913 MiB of memory for the file-system.
+SnapRAID status report:
+
+   Files Fragmented Excess  Wasted  Used    Free  Use Name
+            Files  Fragments  GB      GB      GB
+   83728    1323   25472       -    9418    2576  78% d1
+   33381    1641   26098       -    6451    7543  46% d2
+   42849     502    3893       -    6428    1568  80% d3
+   18863     204    3838       -    4589    5406  45% d4
+   16545     282    2578       -    2864    5131  35% d5
+    5573     163    4440       -    7059     937  88% d6
+    2248     347    8417       -    4020    9860  28% d7
+  112837     738    1714       -    1238    2758  31% d8
+ --------------------------------------------------------------------------
+  316024    5200   76450     0.0   42069   35782  54%
+
+
+  8%|                    o                                                 
+    |                    *                                                 
+    |                    *                                                 
+    |                    *                                                 
+    |                 o  *         o                            o          
+    |              o  *  * o       *            o            o  o          
+    |              *  *  * *       *       o    *            o  o         o
+  4%|             o*  *  * *       *       o  o *            o  o    o o  o
+    |             **  *  * *       *       *  o *            o  o    o o  o
+    |       o     **  *  * *       *     o *  o *            o  o    o o  o
+    |       *     **  *  * *  o    *     o *  o *          o o  o o  o o  o
+    |  o    *     **  *  * *  o  o *     o *  o *       o  o o  o o  o o* o
+    |  o o  *     **  *  * *  o  o *     o *  o *  o    o  o o  o o  o o* o
+    |  o o  *  o  **  *  * *  o  o * o   o *  o *  o o  o  o o  o o  o o* o
+  0%|o_o_oo_*__o_o**__*__*_*__o__o_*_oo__o_*__o_*__o_o__o__o_o__o_o__o_o*_o
+    27                    days ago of the last scrub/sync                 0
+
+The oldest block was scrubbed 27 days ago, the median 12, the newest 0.
+
+No sync is in progress.
+56% of the array is not scrubbed.
+No file has a zero sub-second timestamp.
+No rehash is in progress or needed.
+No error detected.

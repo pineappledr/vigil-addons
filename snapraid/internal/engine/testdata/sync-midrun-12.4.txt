@@ -1,0 +1,65 @@
+Self test...
+Loading state from /arr/c/snapraid.content...
+Scanning...
+Scanned d3 in 0 seconds
+Scanned d2 in 0 seconds
+Scanned d1 in 0 seconds
+WARNING! UUID is unsupported for disks: 'd1', 'd2', 'd3'. Not using inodes to detect move operations.
+Using 0 MiB of memory for the file-system.
+Initializing...
+Resizing...
+Saving state to /arr/c/snapraid.content...
+Saving state to /arr/d1/.snapraid.content...
+Saving state to /arr/d2/.snapraid.content...
+Verifying...
+Verified /arr/c/snapraid.content in 0 seconds
+Verified /arr/d2/.snapraid.content in 0 seconds
+Verified /arr/d1/.snapraid.content in 0 seconds
+Using 80 MiB of memory for 64 cached blocks.
+Selecting...
+Syncing...
+Missing file '/arr/d1/big.mkv'.
+Unexpected size change at file '/arr/d2/big2.mkv' from 300000000 to 300000002.
+WARNING! You cannot modify files during a sync.
+Rerun the sync command when finished.
+Unexpected size change at file '/arr/d2/big2.mkv' from 300000000 to 300000002.
+WARNING! You cannot modify files during a sync.
+Rerun the sync command when finished.
+Unexpected size change at file '/arr/d2/big2.mkv' from 300000000 to 300000002.
+WARNING! You cannot modify files during a sync.
+Rerun the sync command when finished.
+Unexpected size change at file '/arr/d2/big2.mkv' from 300000000 to 300000002.
+WARNING! You cannot modify files during a sync.
+Rerun the sync command when finished.
+Unexpected size change at file '/arr/d2/big2.mkv' from 300000000 to 300000002.
+WARNING! You cannot modify files during a sync.
+Rerun the sync command when finished.
+Unexpected size change at file '/arr/d2/big2.mkv' from 300000000 to 300000002.
+WARNING! You cannot modify files during a sync.
+Rerun the sync command when finished.
+Unexpected size change at file '/arr/d2/big2.mkv' from 300000000 to 300000002.
+WARNING! You cannot modify files during a sync.
+Rerun the sync command when finished.
+Unexpected size change at file '/arr/d2/big2.mkv' from 300000000 to 300000002.
+WARNING! You cannot modify files during a sync.
+Rerun the sync command when finished.
+Unexpected size change at file '/arr/d2/big2.mkv' from 300000000 to 300000002.
+WARNING! You cannot modify files during a sync.
+Rerun the sync command when finished.
+Unexpected size change at file '/arr/d2/big2.mkv' from 300000000 to 300000002.
+WARNING! You cannot modify files during a sync.
+Rerun the sync command when finished.
+Unexpected size change at file '/arr/d2/big2.mkv' from 300000000 to 300000002.
+WARNING! You cannot modify files during a sync.
+Rerun the sync command when finished.
+Unexpected size change at file '/arr/d2/big2.mkv' from 300000000 to 300000002.
+WARNING! You cannot modify files during a sync.
+Rerun the sync command when finished.
+Unexpected size change at file '/arr/d2/big2.mkv' from 300000000 to 300000002.
+WARNING! You cannot modify files during a sync.
+Rerun the sync command when finished.
+    2290 file errors
+       0 io errors
+       0 data errors
+WARNING! Unexpected file errors!
+rc=1

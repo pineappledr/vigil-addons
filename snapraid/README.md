@@ -59,7 +59,7 @@ Each host running a SnapRAID Agent must have:
    tar xzf snapraid-15.2.tar.gz && cd snapraid-15.2
    ./configure && make && sudo make install
    ```
-   The Docker image does not include snapraid: mount the host's binary (`/usr/bin/snapraid:/usr/bin/snapraid:ro`).
+   The Docker image does not include snapraid: mount the host's binary (`/usr/bin/snapraid:/usr/bin/snapraid:ro`). It does include `smartctl`, which `snapraid smart` needs for the SMART gate; the container must be `privileged` with `/dev` mounted for it to read the disks.
 
 2. **A valid `snapraid.conf`** — The Agent reads this file to discover content and parity file paths. It must be configured and working before deploying the Agent. Test with `snapraid status` first.
 

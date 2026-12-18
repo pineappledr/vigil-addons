@@ -9,25 +9,44 @@ import (
 	"time"
 )
 
-// modifiedDuringSync is how snapraid says a file changed while sync read it.
-const modifiedDuringSync = "You cannot modify files during a sync"
+// snapraid 12.x says a file changed while sync read it ("files") or vanished from a
+// data disk, e.g. renamed or replaced by a media manager ("data disk", after a
+// "Missing file" line).
+const (
+	modifiedDuringSync = "You cannot modify files during a sync"
+	deletedDuringSync  = "You cannot modify data disk during a sync"
+	missingFileLine    = "Missing file '"
+)
+
+// maxMissingForRetry caps how many distinct files may vanish while sync reads them
+// for it to be retried on its own; a bigger loss stays a failure for a person to look
+// at. It only sees files that vanished mid-read (deletions of already-synced files
+// print nothing): the real check is SyncOptions.RetryGate, and this cap is the
+// backstop for a manual sync or thresholds set to -1.
+const maxMissingForRetry = 100
 
 // syncRetryDelay gives the writer (e.g. a media manager importing over the
 // network) time to finish before the second run.
 var syncRetryDelay = 5 * time.Minute
 
+// fatalStop matches snapraid's "Stopping ..." lines, printed when sync gives up early.
+var fatalStop = regexp.MustCompile(`(?m)^Stopping `)
+
 // syncErrorCount matches snapraid's closing counters, e.g. "       2 file errors".
 var syncErrorCount = regexp.MustCompile(`(?m)^\s*(\d+) (file|io|data) errors\s*$`)
 
-// onlyFileErrors reports whether a sync failed only because files changed while it
-// read them: snapraid's "modified during sync" warning, file errors > 0 and no io
-// or data errors. snapraid still saves the sync for every other file and its own
-// advice is to run it again. Anything else (a file it cannot open, disk errors,
-// output without the counters) is left alone so it stays visible.
-// This matches snapraid 12.x output; 13+ prints "soft errors" and other wording,
-// so there the retry never fires and sync fails as before.
+// onlyFileErrors reports whether a sync failed only because files changed or
+// vanished while it read them: one of snapraid's "during a sync" warnings, file
+// errors > 0, no io or data errors, and at most maxMissingForRetry files gone.
+// snapraid still saves the sync for every other file and its own advice is to run
+// it again. Anything else (a file it cannot open, disk errors, output without the
+// counters) is left alone so it stays visible. Matches snapraid 12.x output; other
+// wording simply never triggers the retry.
 func onlyFileErrors(output string) bool {
-	if !strings.Contains(output, modifiedDuringSync) {
+	if !strings.Contains(output, modifiedDuringSync) && !strings.Contains(output, deletedDuringSync) {
+		return false
+	}
+	if missingFiles(output) > maxMissingForRetry || fatalStop.MatchString(output) {
 		return false
 	}
 	counts := map[string]int{}
@@ -45,7 +64,8 @@ func onlyFileErrors(output string) bool {
 //
 // If the only errors were files changing during the run, it waits syncRetryDelay
 // and runs sync once more. The engine stays locked and Abort works for the whole
-// call, wait included; each run has its own timeout.
+// call, wait included; each run has its own timeout. With opts.RetryGate set it runs
+// snapraid diff after the wait and skips the second run if the gate refuses.
 func (e *Engine) Sync(ctx context.Context, opts SyncOptions, progress chan<- int) (*SyncReport, error) {
 	args := []string{"sync"}
 
@@ -89,6 +109,23 @@ func (e *Engine) Sync(ctx context.Context, opts SyncOptions, progress chan<- int
 	case <-time.After(syncRetryDelay):
 	}
 
+	if opts.RetryGate != nil {
+		// Stricter than Engine.Diff: a failed diff parses as zero changes, so only
+		// 0 and 2 (differences found) may open the gate.
+		diff, err := e.streamLocked(ctx, nil, "diff")
+		if err == nil && diff.ExitCode != 0 && diff.ExitCode != 2 {
+			err = fmt.Errorf("exit code %d", diff.ExitCode)
+		}
+		if err != nil {
+			first.Output += "\n\nWARNING: files changed during sync; the second run did not start: diff: " + err.Error()
+			return first, nil
+		}
+		if err := opts.RetryGate(diffReport(diff)); err != nil {
+			first.Output += "\n\nWARNING: files changed during sync; the second run did not start: " + err.Error()
+			return first, nil
+		}
+	}
+
 	result, err = e.streamLocked(ctx, progressLineFunc(progress), args...)
 	if err != nil {
 		first.Output += "\n\nWARNING: files changed during sync; the second run failed: " + err.Error()
@@ -99,8 +136,11 @@ func (e *Engine) Sync(ctx context.Context, opts SyncOptions, progress chan<- int
 	// report stays about one run's size and the summary shows the final result.
 	var changed []string
 	for _, line := range strings.Split(first.Output, "\n") {
-		if strings.HasPrefix(strings.TrimSpace(line), "Unexpected ") && len(changed) < 20 {
-			changed = append(changed, strings.TrimSpace(line))
+		l := strings.TrimSpace(line)
+		repeat := len(changed) > 0 && changed[len(changed)-1] == l // 12.x prints missing paths twice
+		if (strings.HasPrefix(l, "Unexpected ") || strings.HasPrefix(l, missingFileLine)) &&
+			!repeat && len(changed) < 20 {
+			changed = append(changed, l)
 		}
 	}
 	return &SyncReport{
@@ -109,4 +149,17 @@ func (e *Engine) Sync(ctx context.Context, opts SyncOptions, progress chan<- int
 			"\n\nWARNING: files changed during the first sync run, so it ran twice. First run:\n" +
 			strings.Join(changed, "\n"),
 	}, nil
+}
+
+// missingFiles counts the distinct paths in snapraid's "Missing file '<path>'." lines
+// (12.x prints each one twice).
+func missingFiles(output string) int {
+	seen := map[string]struct{}{}
+	for _, line := range strings.Split(output, "\n") {
+		l := strings.TrimSpace(line)
+		if strings.HasPrefix(l, missingFileLine) {
+			seen[l] = struct{}{}
+		}
+	}
+	return len(seen)
 }

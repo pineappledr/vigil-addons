@@ -3,6 +3,7 @@ package scheduler
 import (
 	"context"
 	"database/sql"
+	"errors"
 	"fmt"
 	"log/slog"
 	"strconv"
@@ -122,9 +123,7 @@ func (p *Pipeline) RunMaintenance(ctx context.Context) {
 	syncOk := p.runStep(ctx, "sync", "maintenance", func(ctx context.Context) (int, string, error) {
 		progress, stopProgress := p.progressChan()
 		defer stopProgress()
-		report, err := p.engine.Sync(ctx, engine.SyncOptions{
-			PreHash: p.cfg.Sync.PreHash,
-		}, progress)
+		report, err := p.engine.Sync(ctx, p.syncOptions(), progress)
 		if err != nil {
 			return 0, "", err
 		}
@@ -184,6 +183,20 @@ func (p *Pipeline) RunMaintenance(ctx context.Context) {
 }
 
 // RunScrubOnly executes a standalone scrub job.
+// syncOptions are the scheduled sync's options. A retry after files changed during
+// the run must pass the same diff gate as the first run.
+func (p *Pipeline) syncOptions() engine.SyncOptions {
+	return engine.SyncOptions{
+		PreHash: p.cfg.Sync.PreHash,
+		RetryGate: func(d *engine.DiffReport) error {
+			if g := CheckDiffThresholds(d, p.cfg.Thresholds); !g.Passed {
+				return errors.New(g.Reason)
+			}
+			return nil
+		},
+	}
+}
+
 func (p *Pipeline) RunScrubOnly(ctx context.Context) {
 	p.emit("scrub_started", "info", "▶️ Standalone scrub started")
 

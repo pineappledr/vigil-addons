@@ -99,6 +99,9 @@ type SyncOptions struct {
 	ForceZero  bool
 	ForceEmpty bool
 	ForceFull  bool
+	// RetryGate, if set, is shown a fresh snapraid diff before a failed sync is run
+	// a second time (see Sync) and stops that run by returning an error.
+	RetryGate func(*DiffReport) error
 }
 
 // ScrubOptions configures a scrub operation.
